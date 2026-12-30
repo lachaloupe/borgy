@@ -54,7 +54,7 @@ lint-commits:
 	ci/commits.sh
 
 lint-shell:
-	docker run --rm -v $(CURDIR):/src:ro -w /src $(SHELLCHECK_IMAGE) $(wildcard ci/*.sh e2e/*.sh)
+	docker run --rm -v $(CURDIR):/src:ro -w /src $(SHELLCHECK_IMAGE) install.sh $(wildcard ci/*.sh e2e/*.sh)
 
 lint-generated:
 	$(GO) ci/generated.sh

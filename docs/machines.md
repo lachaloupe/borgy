@@ -84,7 +84,7 @@ For others, or for macOS, which has no release yet, copy the files of its releas
 
 ## Upgrades
 
-Upgrade the leader, and it upgrades its machines, those that are offline once they are back.
+Upgrade the leader, with the line that [installed it](../README.md), and it upgrades its machines, those that are offline once they are back.
 Jobs go on, but a command in one, or a port that leads to one, is cut off.
 
 - It goes one machine at a time, and waits for each to be back.

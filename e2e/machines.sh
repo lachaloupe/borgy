@@ -2,6 +2,7 @@
 # Checks a cluster of several machines, each a container: it runs on this machine, from the repository.
 #
 #   leader  has borgy, and nothing else does
+#   first   runs systemd, and curl, with a cluster of its own
 #   server  runs systemd, and curl
 #   pi      has curl, and passes for a machine of another processor
 #   mirror  has a release of borgy, as GitHub would
@@ -10,7 +11,7 @@ image=borgy-e2e-systemd
 net=borgy-e2e-$$
 docker build --quiet --tag $image e2e/systemd >/dev/null || exit 1
 docker network create "$net" >/dev/null || exit 1
-trap 'docker rm --force "$net-leader" "$net-server" "$net-pi" "$net-mirror" >/dev/null 2>&1; docker network rm "$net" >/dev/null
+trap 'docker rm --force "$net-leader" "$net-first" "$net-server" "$net-pi" "$net-mirror" >/dev/null 2>&1; docker network rm "$net" >/dev/null
 	docker run --rm -v "$PWD/cov/e2e:/cov" $image find /cov -name "cov*" -exec chown --reference=/cov {} +' EXIT
 
 # machine NAME ARG... starts one.
@@ -35,12 +36,17 @@ machine mirror --init=true -v "$PWD/bin/cover/release/borgy:/borgy:ro" -v "$PWD/
 	cd /www/v1.2.3
 	for p in linux-amd64 linux-arm64; do cp /borgy borgy-$p; done
 	sha256sum borgy-* >SHA256SUMS
+	mkdir /www/bad
+	cp SHA256SUMS /www/bad
+	for p in linux-amd64 linux-arm64; do echo cut short >/www/bad/borgy-$p; done
 	exec busybox httpd -f -p 80 -h /www'
 machine leader --init=true -v "$PWD/bin/cover/release/borgy:/usr/local/bin/borgy:ro" -v "$PWD/bin/cover/next/borgy:/next/borgy:ro" -e BORGY_RELEASES=http://mirror $image sleep infinity
 machine server $image
+machine first -v "$PWD/install.sh:/install.sh:ro" $image
 machine pi --init=true $image sleep infinity
 
 leader="docker exec $net-leader"
+first="docker exec $net-first"
 server="docker exec $net-server"
 pi="docker exec $net-pi"
 # listed GREP... looks for a line in borgy machine list.
@@ -49,6 +55,24 @@ listed() { $leader borgy machine list | tr -s ' ' | grep "$@"; }
 # shellcheck disable=SC2086 # the commands are several words
 main() {
 	until_ok sh -c "$server systemctl is-system-running | grep -E 'running|degraded'"
+
+	# The first machine gets borgy from its release, and the same line again upgrades it.
+	until_ok sh -c "$first systemctl is-system-running | grep -E 'running|degraded'"
+	until_ok $first curl -sSf http://mirror/v1.2.4/SHA256SUMS
+	refused "isn't as SHA256SUMS says" 'install a download cut short' $first env BORGY_DOWNLOAD=http://mirror/bad sh /install.sh
+	refused "can't download" 'a release that is not there' $first env BORGY_DOWNLOAD=http://mirror/none sh /install.sh
+	refused '' 'nothing is installed then' $first which borgy
+	has '/usr/local/bin/borgy v1.2.3 borgy install: for this machine to start borgy' 'install a release' $first env BORGY_DOWNLOAD=http://mirror/v1.2.3 sh /install.sh
+	$first env DOCKER_HOST=unix:///mine borgy daemon install >/dev/null
+	pid=$($first systemctl show --property MainPID borgy)
+	id=$($first borgy job submit sleep 1000)
+	has 'v1.2.4 borgy runs again' 'upgrade it' $first env BORGY_DOWNLOAD=http://mirror/v1.2.4 sh /install.sh
+	has 'v1.2.4' 'it runs that one' $first borgy machine list
+	ok 'in the same process' [ "$($first systemctl show --property MainPID borgy)" = "$pid" ]
+	refused 'the borgy that runs is /usr/local/bin/borgy, and not /opt/borgy' 'install it elsewhere' $first env BORGY_DIR=/opt BORGY_DOWNLOAD=http://mirror/v1.2.4 sh /install.sh
+	ok 'as a service that is as it was' $first grep -q DOCKER_HOST=unix:///mine /etc/systemd/system/borgy.service
+	has "$id running" 'its job goes on' sh -c "$first borgy job list | tr -s ' '"
+	ok 'nothing else is left' [ "$($first ls -A /usr/local/bin)" = borgy ]
 
 	# One machine has no port open, until it invites another.
 	has hello 'a job on the leader' $leader borgy job run echo hello
