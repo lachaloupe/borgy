@@ -77,6 +77,8 @@ func (l *Leader) handler() http.Handler {
 	handle("POST /v1/machines/{name}/capabilities", func(r *http.Request) (any, error) {
 		return with(r, func(p api.Capabilities) (any, error) { return l.setCapabilities(r.PathValue("name"), p) })
 	})
+	handle("POST /v1/machines/{name}/pause", func(r *http.Request) (any, error) { return l.pause(r.PathValue("name"), true) })
+	handle("POST /v1/machines/{name}/resume", func(r *http.Request) (any, error) { return l.pause(r.PathValue("name"), false) })
 	handle("POST /v1/machines/{name}/remove", func(r *http.Request) (any, error) {
 		return with(r, func(p api.Remove) (any, error) {
 			return struct{}{}, l.remove(r.Context(), r.PathValue("name"), p.Force)

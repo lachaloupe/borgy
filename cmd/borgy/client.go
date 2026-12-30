@@ -16,6 +16,9 @@ type ClientAddArgs struct {
 	// Where the machine finds the leader, HOST or HOST:PORT: by default, its address on the network.
 	Address string
 
+	// IP address of this machine to listen on, such as a VPN's: where it listens already by default, or on all of them, as :: also says.
+	Listen string
+
 	// Port to listen on, for all machines: the one it listens on already by default, or 2017.
 	Port int
 }
@@ -27,7 +30,7 @@ func RunClientAdd(ctx context.Context, args ClientAddArgs) error {
 	if err != nil {
 		return err
 	}
-	i, err := c.InviteClient(ctx, api.Invite{Name: args.Name, Address: args.Address, Port: args.Port})
+	i, err := c.InviteClient(ctx, api.Invite{Name: args.Name, Address: args.Address, Listen: args.Listen, Port: args.Port})
 	if err != nil {
 		return err
 	}

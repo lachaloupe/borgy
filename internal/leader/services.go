@@ -219,7 +219,7 @@ func (l *Leader) choices(s *service) []*machine {
 // awaits returns how long a service that may move, and is between two jobs, still waits for its machine, which went offline. l.mu is locked.
 func (l *Leader) awaits(s *service) time.Duration {
 	m := l.named(s.home)
-	if !s.Spec.Move || m == nil || m.runner != nil || slices.Contains(s.tried, m.Name) || !m.may(&s.Spec.Job) {
+	if !s.Spec.Move || m == nil || m.runner != nil || m.Paused || slices.Contains(s.tried, m.Name) || !m.may(&s.Spec.Job) {
 		return 0
 	}
 	return max(moveAfter-time.Since(m.since), 0)
@@ -457,6 +457,12 @@ func (l *Leader) runService(ctx context.Context, spec job.ServiceSpec) (api.Serv
 			s.Machine = e.job.Machine
 		}
 	}
+	if e := s.current; e != nil && !s.Wants(&e.job) {
+		if err := l.stuck(s); err != nil {
+			s.Service = before
+			return api.Service{}, err
+		}
+	}
 	// Those that it leaves may be in the way of the others, on another address: their connections end once all is well.
 	aside := map[string]*front{}
 	for at, f := range s.fronts {
@@ -495,6 +501,27 @@ func (l *Leader) runService(ctx context.Context, spec job.ServiceSpec) (api.Serv
 	l.step(s)
 	s.look()
 	return l.describeService(s), nil
+}
+
+// stuck says why a service that has a job couldn't have another, if that could only be on a machine that gets none for now. l.mu is locked.
+func (l *Leader) stuck(s *service) error {
+	if s.current == nil || s.current.machine == nil {
+		return nil
+	}
+	next, paused := s.Next(), ""
+	for _, m := range l.machines {
+		if !m.may(&next) {
+			continue
+		}
+		if !m.Paused {
+			return nil
+		}
+		paused = cmp.Or(paused, m.Name)
+	}
+	if paused == "" {
+		return nil
+	}
+	return api.Refuse(fmt.Errorf("%s would only stop: %s takes no jobs until borgy machine resume %[2]s", s.Spec.Name, paused))
 }
 
 // changeService calls change on a service, which returns the job to wait for, if any, then returns the service.
@@ -564,6 +591,9 @@ func (l *Leader) restartService(ctx context.Context, name string) (api.Service, 
 	return l.changeService(ctx, name, func(s *service) (*entry, error) {
 		if s.Stopped {
 			return nil, api.Refuse(fmt.Errorf("%s is stopped: start it", name))
+		}
+		if err := l.stuck(s); err != nil {
+			return nil, err
 		}
 		s.failures, s.next = 0, time.Now()
 		if s.current != nil {

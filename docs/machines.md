@@ -38,6 +38,10 @@ borgy job submit --everywhere sh -c 'apt-get update && apt-get --yes upgrade'   
 `borgy volume add models /srv/models --on pi` names a directory of another machine as a [volume](jobs.md#volumes).
 Several may have a volume of the same name, if they have the same files, such as from a file server: a job then runs on any of them.
 
+`borgy machine pause pi` has a machine get no more jobs, even those that name it, until `borgy machine resume pi`.
+Those that it has go on, and services stay: if the job of one ends, the next waits, unless it can move.
+It is for a machine to be left alone, or repaired, or a leader that only leads: a command must then say where it runs, such as with `--on`.
+
 borgy copies no files, and an image must exist for the machine's processor: say `--need amd64` if it is only for that one.
 
 ## When something is cut off
@@ -51,6 +55,7 @@ A job never moves to another machine, but a [service](services.md#when-its-machi
 
 The machine connects to the leader, on port 2017, or `--port`: nothing listens before the first `borgy machine add`.
 `--address` is for when machines find the leader by another name or address than borgy guesses.
+The leader listens on all of its addresses, or only on the one that `--listen` says, such as `--listen 100.64.0.5` for a VPN's: it waits for that one if it comes after borgy starts.
 
 Each machine makes its own key, and shows it when it connects.
 The line has the leader's, so `curl` and borgy talk to no other machine, whatever the network between them.

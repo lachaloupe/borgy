@@ -117,6 +117,8 @@ func (m *machine) refuses(s *job.Spec) string {
 		needs = append([]string{"docker"}, needs...)
 	}
 	switch {
+	case m.Paused:
+		return "it takes no jobs until borgy machine resume " + m.Name
 	case m.Info.Protocol < runner.Protocol:
 		return "its borgy is too old for this one: upgrade it"
 	case s.CPU > m.Info.CPU:
@@ -139,10 +141,10 @@ func (m *machine) upgraded() *machine {
 	return then
 }
 
-// may says if the machine could run a job again once what it has that doesn't answer for now, such as Docker, does.
+// may says if the machine could run a job again once it gets some, and what it has that doesn't answer for now, such as Docker, does.
 func (m *machine) may(s *job.Spec) bool {
 	then := m.upgraded()
-	then.Info.Lacks = nil
+	then.Paused, then.Info.Lacks = false, nil
 	for name := range m.Info.Lacks {
 		then.Info.Capabilities = append(slices.Clone(then.Info.Capabilities), name)
 		if name == "gpu" {
@@ -493,6 +495,7 @@ func (l *Leader) describe(m *machine) api.Machine {
 		CPU: m.Info.CPU, FreeCPU: m.freeCPU, Mem: m.Info.Mem, FreeMem: m.freeMem,
 		GPUs: m.Info.GPUs, FreeGPU: len(m.freeGPUs()),
 		Capabilities: slices.Compact(capabilities),
+		Paused:       m.Paused,
 	}
 }
 
@@ -563,6 +566,23 @@ func (l *Leader) setCapabilities(name string, p api.Capabilities) (api.Machine, 
 	changed.Capabilities = slices.DeleteFunc(slices.Concat(m.Capabilities, p.Add), func(c string) bool { return slices.Contains(p.Remove, c) })
 	slices.Sort(changed.Capabilities)
 	changed.Capabilities = slices.Compact(changed.Capabilities)
+	if err := l.set(m, changed); err != nil {
+		return api.Machine{}, err
+	}
+	l.schedule()
+	return l.describe(m), nil
+}
+
+// pause has a machine get no more jobs, or some again: those that it has go on.
+func (l *Leader) pause(name string, paused bool) (api.Machine, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	m := l.named(name)
+	if m == nil {
+		return api.Machine{}, noMachine(name)
+	}
+	changed := m.Machine
+	changed.Paused = paused
 	if err := l.set(m, changed); err != nil {
 		return api.Machine{}, err
 	}
@@ -725,7 +745,7 @@ func portOf(address string) string {
 	return port
 }
 
-// keepOpen listens where the leader is to, if anywhere, once it can.
+// keepOpen listens where the leader is to, if anywhere, once it can: the address may come later, such as a VPN's.
 func (l *Leader) keepOpen() {
 	for {
 		err := func() error {
@@ -823,10 +843,24 @@ func (l *Leader) invite(ctx context.Context, p api.Invite, client bool) (api.Inv
 	if err != nil {
 		return api.Invited{}, err
 	}
-	if p.Port != 0 || listen == "" {
-		listen = ":" + strconv.Itoa(cmp.Or(p.Port, defaultPort))
+	on, port, _ := net.SplitHostPort(cmp.Or(listen, ":"+strconv.Itoa(defaultPort)))
+	if p.Port != 0 {
+		port = strconv.Itoa(p.Port)
 	}
-	host, port := p.Address, portOf(listen)
+	if p.Listen != "" {
+		ip := net.ParseIP(p.Listen)
+		if ip == nil {
+			return api.Invited{}, api.Refuse(fmt.Errorf("%q isn't an IP address to listen on", p.Listen))
+		}
+		if on = ip.String(); on == "::" {
+			on = ""
+		}
+	}
+	listen = net.JoinHostPort(on, port)
+	host := cmp.Or(p.Address, on)
+	if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
+		host = ""
+	}
 	if h, other, err := net.SplitHostPort(p.Address); err == nil {
 		host, port = h, other
 	}

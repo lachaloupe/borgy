@@ -3,12 +3,15 @@ package leader
 import (
 	"context"
 	"crypto/tls"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -156,6 +159,110 @@ func TestNextLeaderMachines(t *testing.T) {
 	})
 }
 
+// A machine that is paused keeps its jobs, and gets no others.
+func TestPause(t *testing.T) {
+	check(t, func(t *testing.T, s *store.Store, f *fake) {
+		l, end := lead(t, s, f)
+		own := l.machines[0].Name
+		pi := newFake()
+		join(t, l, "pi", pi, pi.info)
+		submit := func(machine string) (job.Job, error) {
+			return l.submit(t.Context(), job.Spec{Command: []string{"x"}, CPU: 3000, Machine: machine})
+		}
+		running, err := submit("pi")
+		if err != nil {
+			t.Fatal(err)
+		}
+		waits, err := submit("pi")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"pi", own} {
+			if m, err := l.pause(name, true); err != nil || !m.Paused {
+				t.Fatalf("got %+v, %v", m, err)
+			}
+		}
+		if _, err := l.pause("none", true); err == nil {
+			t.Error("paused no machine")
+		}
+		for _, name := range []string{"", "pi"} {
+			if _, err := submit(name); err == nil || !strings.Contains(err.Error(), "takes no jobs until borgy machine resume") {
+				t.Errorf("got %v", err)
+			}
+		}
+		want(t, l, running.ID, job.Running)
+		pi.set(running.ID, runner.Status{Phase: runner.Ended})
+		want(t, l, running.ID, job.Succeeded)
+		time.Sleep(time.Minute)
+		want(t, l, waits.ID, job.Queued)
+		end()
+
+		// The next leader knows.
+		l, end = lead(t, s, f)
+		defer end()
+		l.mu.Lock()
+		l.named("pi").runner = pi
+		l.schedule()
+		l.mu.Unlock()
+		want(t, l, waits.ID, job.Queued)
+		if _, err := l.pause("pi", false); err != nil {
+			t.Error(err)
+		}
+		want(t, l, waits.ID, job.Running)
+	})
+}
+
+// What would only stop a service is refused, as its machine is paused.
+func TestPausedService(t *testing.T) {
+	check(t, func(t *testing.T, s *store.Store, f *fake) {
+		l, end := lead(t, s, f)
+		defer end()
+		pi := newFake()
+		join(t, l, "pi", pi, pi.info)
+		run(t, l, web("web"))
+		is(t, l, "web", "running")
+		own := l.machines[0].Name
+		if _, err := l.pause(own, true); err != nil {
+			t.Fatal(err)
+		}
+		changed := web("web")
+		changed.Job.Env = []string{"A=b"}
+		_, err := l.runService(t.Context(), changed)
+		_, again := l.restartService(t.Context(), "web")
+		for _, err := range []error{err, again} {
+			if err == nil || !strings.Contains(err.Error(), "takes no jobs") {
+				t.Errorf("got %v", err)
+			}
+		}
+		if s := is(t, l, "web", "running"); s.Job.Machine != own || s.Service.Spec.Job.Env != nil {
+			t.Errorf("got %+v", s)
+		}
+		// Nor one that may move, if no other could run it.
+		moves := web("moves")
+		moves.Move, moves.Job.Needs = true, []string{"tv"}
+		if _, err := l.setCapabilities("pi", api.Capabilities{Add: []string{"tv"}}); err != nil {
+			t.Fatal(err)
+		}
+		run(t, l, moves)
+		is(t, l, "moves", "running")
+		l.pause("pi", true)
+		if _, err := l.restartService(t.Context(), "moves"); err == nil {
+			t.Error("stopped for nothing")
+		}
+		is(t, l, "moves", "running")
+		l.pause("pi", false)
+		if _, err := l.restartService(t.Context(), "moves"); err != nil {
+			t.Error(err)
+		}
+		// Unless it goes elsewhere.
+		changed.Job.Machine = "pi"
+		run(t, l, changed)
+		if s := is(t, l, "web", "running"); s.Job.Machine != "pi" {
+			t.Errorf("got %+v", s)
+		}
+	})
+}
+
 // A machine that has yet to be upgraded isn't left out of what is for all.
 func TestEverywhereLater(t *testing.T) {
 	check(t, func(t *testing.T, s *store.Store, f *fake) {
@@ -184,6 +291,62 @@ func TestEverywhereLater(t *testing.T) {
 		l.mu.Unlock()
 		want(t, l, jobs[1].ID, job.Running)
 	})
+}
+
+// The leader may listen on one address only, on the same port, and whoever is connected stays so.
+func TestListen(t *testing.T) {
+	l, end := lead(t, open(t), newFake())
+	defer end()
+	port := freePort(t)
+	invite := func(p api.Invite) (string, error) {
+		p.Port = port
+		i, err := l.invite(t.Context(), p, false)
+		return i.Address, err
+	}
+	at := func() string { return l.door.ln.Addr().(*net.TCPAddr).IP.String() }
+	get := func(client *http.Client) error {
+		resp, err := client.Get(fmt.Sprintf("https://127.0.0.1:%d/install", port))
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		_, err = io.Copy(io.Discard, resp.Body)
+		return err
+	}
+	browser := func() *http.Client {
+		return &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+	}
+	if got, err := invite(api.Invite{Address: "me"}); err != nil || got != net.JoinHostPort("me", strconv.Itoa(port)) || at() != "::" {
+		t.Fatalf("got %s, %v at %s", got, err, at())
+	}
+	stays := browser()
+	if err := get(stays); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := invite(api.Invite{Listen: "127.0.0.1"}); err != nil || got != fmt.Sprintf("127.0.0.1:%d", port) || at() != "127.0.0.1" {
+		t.Errorf("got %s, %v at %s", got, err, at())
+	}
+	// None of these changes anything.
+	if _, err := invite(api.Invite{}); err != nil || at() != "127.0.0.1" {
+		t.Errorf("got %v at %s", err, at())
+	}
+	for _, bad := range []string{"localhost", "192.0.2.1"} {
+		if _, err := invite(api.Invite{Listen: bad}); err == nil {
+			t.Errorf("listens on %s", bad)
+		}
+	}
+	if err := errors.Join(get(browser()), get(stays)); err != nil || at() != "127.0.0.1" {
+		t.Errorf("got %v at %s", err, at())
+	}
+	if saved, err := l.store.Listen(t.Context()); err != nil || saved != fmt.Sprintf("127.0.0.1:%d", port) {
+		t.Errorf("got %s, %v", saved, err)
+	}
+	if got, err := invite(api.Invite{Listen: "0.0.0.0"}); err != nil || strings.HasPrefix(got, "0.0.0.0") || at() != "0.0.0.0" {
+		t.Errorf("got %s, %v at %s", got, err, at())
+	}
+	if _, err := invite(api.Invite{Listen: "::", Address: "me"}); err != nil || at() != "::" {
+		t.Errorf("got %v at %s", err, at())
+	}
 }
 
 func TestMachineName(t *testing.T) {

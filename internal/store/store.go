@@ -49,6 +49,7 @@ CREATE TABLE machines (
 	key TEXT NOT NULL UNIQUE,
 	capabilities TEXT NOT NULL,
 	volumes TEXT NOT NULL,
+	paused INTEGER NOT NULL,
 	info TEXT NOT NULL
 );
 CREATE TABLE clients (
@@ -278,13 +279,15 @@ type Machine struct {
 	Capabilities []string
 	// Volumes are the directories of its volumes, by name.
 	Volumes map[string]string
+	// Paused has it get no more jobs.
+	Paused bool
 	// Info is what it had when it last said.
 	Info runner.Info
 }
 
 // Machines returns the machines, the oldest first.
 func (s *Store) Machines(ctx context.Context) ([]Machine, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT name, key, capabilities, volumes, info FROM machines ORDER BY seq")
+	rows, err := s.db.QueryContext(ctx, "SELECT name, key, capabilities, volumes, paused, info FROM machines ORDER BY seq")
 	if err != nil {
 		return nil, err
 	}
@@ -293,7 +296,7 @@ func (s *Store) Machines(ctx context.Context) ([]Machine, error) {
 	for rows.Next() {
 		var m Machine
 		var capabilities, volumes, info string
-		if err := rows.Scan(&m.Name, &m.Key, &capabilities, &volumes, &info); err != nil {
+		if err := rows.Scan(&m.Name, &m.Key, &capabilities, &volumes, &m.Paused, &info); err != nil {
 			return nil, err
 		}
 		if err := errors.Join(json.Unmarshal([]byte(capabilities), &m.Capabilities), json.Unmarshal([]byte(volumes), &m.Volumes), json.Unmarshal([]byte(info), &m.Info)); err != nil {
@@ -319,9 +322,9 @@ func (s *Store) SaveMachine(ctx context.Context, m Machine) error {
 		return err
 	}
 	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO machines (name, key, capabilities, volumes, info) VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT (key) DO UPDATE SET capabilities = excluded.capabilities, volumes = excluded.volumes, info = excluded.info`,
-		m.Name, m.Key, string(capabilities), string(volumes), string(info))
+		INSERT INTO machines (name, key, capabilities, volumes, paused, info) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT (key) DO UPDATE SET capabilities = excluded.capabilities, volumes = excluded.volumes, paused = excluded.paused, info = excluded.info`,
+		m.Name, m.Key, string(capabilities), string(volumes), m.Paused, string(info))
 	return err
 }
 

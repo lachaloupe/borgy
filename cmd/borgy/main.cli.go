@@ -1047,6 +1047,10 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 							}
 
 							if p := cmd.Args[2]; p.Value != nil {
+								s.Listen = p.Value.(string)
+							}
+
+							if p := cmd.Args[3]; p.Value != nil {
 								s.Port = p.Value.(int)
 							}
 
@@ -1068,6 +1072,11 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 								Name: "address",
 								Type: "string",
 								Help: "Where the machine finds this one, HOST or HOST:PORT: by default, its address on the network.",
+							},
+							{
+								Name: "listen",
+								Type: "string",
+								Help: "IP address of this machine to listen on, such as a VPN's: where it listens already by default, or on all of them, as :: also says.",
 							},
 							{
 								Name: "port",
@@ -1171,6 +1180,62 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 								Name: "remove",
 								Type: "[]string",
 								Help: "Capability that it doesn't have anymore.",
+							},
+						},
+					},
+					{
+						Name: "pause",
+						Path: "/borgy/machine/pause",
+						Help: "RunMachinePause has a machine get no more jobs, even those that name it: those that it has go on, and services stay.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := MachineNameArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.Machine = p.Value.(string)
+							}
+
+							if err := (RunMachinePause)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/machine/pause")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/machine/pause"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name:       "machine",
+								Type:       "string",
+								Required:   true,
+								Positional: 1,
+							},
+						},
+					},
+					{
+						Name: "resume",
+						Path: "/borgy/machine/resume",
+						Help: "RunMachineResume has a machine get jobs again.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := MachineNameArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.Machine = p.Value.(string)
+							}
+
+							if err := (RunMachineResume)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/machine/resume")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/machine/resume"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name:       "machine",
+								Type:       "string",
+								Required:   true,
+								Positional: 1,
 							},
 						},
 					},
@@ -1350,6 +1415,10 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 							}
 
 							if p := cmd.Args[2]; p.Value != nil {
+								s.Listen = p.Value.(string)
+							}
+
+							if p := cmd.Args[3]; p.Value != nil {
 								s.Port = p.Value.(int)
 							}
 
@@ -1371,6 +1440,11 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 								Name: "address",
 								Type: "string",
 								Help: "Where the machine finds the leader, HOST or HOST:PORT: by default, its address on the network.",
+							},
+							{
+								Name: "listen",
+								Type: "string",
+								Help: "IP address of this machine to listen on, such as a VPN's: where it listens already by default, or on all of them, as :: also says.",
 							},
 							{
 								Name: "port",

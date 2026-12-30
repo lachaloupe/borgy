@@ -13,6 +13,8 @@
 //	POST /v1/machines/invite               an Invite, for an Invited
 //	POST /v1/machines/approve              an Approve, for the Machine
 //	POST /v1/machines/{name}/capabilities  a Capabilities, for the Machine
+//	POST /v1/machines/{name}/pause         for the Machine, which gets no more jobs
+//	POST /v1/machines/{name}/resume        for the Machine
 //	POST /v1/machines/{name}/remove        a Remove
 //
 //	POST /v1/services                 a job.ServiceSpec, for the Service: a new one, or a change to the one of that name
@@ -104,6 +106,8 @@ type Machine struct {
 	// FreeGPU is how many of its GPUs no job has.
 	GPUs    []runner.GPU `json:"gpus,omitempty"`
 	FreeGPU int          `json:"free_gpu,omitempty"`
+	// Paused is whether it gets no more jobs.
+	Paused bool `json:"paused,omitempty"`
 }
 
 // Service is a service, and how it is doing.
@@ -154,8 +158,9 @@ type Invite struct {
 	Name string `json:"name,omitempty"`
 	// Address is where the machine finds the leader: by default, that of the leader's network.
 	Address string `json:"address,omitempty"`
-	// Port is where the leader listens: by default, where it did, or 2017.
-	Port int `json:"port,omitempty"`
+	// Listen is the leader's IP address to listen on, and Port the port: by default, where it did, or 2017 on all of its addresses, as :: also says.
+	Listen string `json:"listen,omitempty"`
+	Port   int    `json:"port,omitempty"`
 }
 
 // Invited has the command, which works once.
@@ -265,6 +270,15 @@ func (c *Client) Approve(ctx context.Context, p Approve) (m Machine, err error) 
 // SetCapabilities changes a machine's capabilities.
 func (c *Client) SetCapabilities(ctx context.Context, name string, p Capabilities) (m Machine, err error) {
 	return m, c.Call(ctx, "POST", "/v1/machines/"+url.PathEscape(name)+"/capabilities", p, &m)
+}
+
+// PauseMachine has a machine get no more jobs, or some again.
+func (c *Client) PauseMachine(ctx context.Context, name string, paused bool) (m Machine, err error) {
+	action := "/resume"
+	if paused {
+		action = "/pause"
+	}
+	return m, c.Call(ctx, "POST", "/v1/machines/"+url.PathEscape(name)+action, nil, &m)
 }
 
 // RemoveMachine removes a machine.

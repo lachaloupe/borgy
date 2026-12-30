@@ -29,6 +29,9 @@ type MachineAddArgs struct {
 	// Where the machine finds this one, HOST or HOST:PORT: by default, its address on the network.
 	Address string
 
+	// IP address of this machine to listen on, such as a VPN's: where it listens already by default, or on all of them, as :: also says.
+	Listen string
+
 	// Port to listen on, for all machines: the one it listens on already by default, or 2017.
 	Port int
 }
@@ -39,7 +42,7 @@ func RunMachineAdd(ctx context.Context, args MachineAddArgs) error {
 	if err != nil {
 		return err
 	}
-	i, err := c.Invite(ctx, api.Invite{Name: args.Name, Address: args.Address, Port: args.Port})
+	i, err := c.Invite(ctx, api.Invite{Name: args.Name, Address: args.Address, Listen: args.Listen, Port: args.Port})
 	if err != nil {
 		return err
 	}
@@ -62,7 +65,11 @@ func RunMachineList(ctx context.Context) error {
 	fmt.Fprintln(w, "NAME\tSTATE\tFREE CPU\tFREE MEM\tFREE GPU\tCAPABILITIES\tADDRESS\tKEY")
 	for _, m := range machines {
 		cpu := func(n int64) string { return strconv.FormatFloat(float64(n)/1000, 'f', -1, 64) }
-		fmt.Fprintf(w, "%s\t%s\t%s/%s\t%s/%s\t%s\t%s\t%s\t%s\n", m.Name, m.State, cpu(m.FreeCPU), cpu(m.CPU), Size(max(m.FreeMem, 0)), Size(m.Mem), gpus(m),
+		state := string(m.State)
+		if m.Paused {
+			state += ",paused"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s/%s\t%s/%s\t%s\t%s\t%s\t%s\n", m.Name, state, cpu(m.FreeCPU), cpu(m.CPU), Size(max(m.FreeMem, 0)), Size(m.Mem), gpus(m),
 			printable(strings.Join(m.Capabilities, ",")), cmp.Or(m.Address, "-"), cmp.Or(m.Key, "-"))
 	}
 	return w.Flush()
@@ -127,6 +134,39 @@ func RunMachineCapabilities(ctx context.Context, args MachineCapabilitiesArgs) e
 		return err
 	}
 	_, err = fmt.Fprintln(cli.Stdout(ctx), strings.Join(m.Capabilities, " "))
+	return err
+}
+
+type MachineNameArgs struct {
+	//cli:arg
+	//cli:required
+	Machine string
+}
+
+// RunMachinePause has a machine get no more jobs, even those that name it: those that it has go on, and services stay.
+func RunMachinePause(ctx context.Context, args MachineNameArgs) error {
+	return pauseMachine(ctx, args.Machine, true)
+}
+
+// RunMachineResume has a machine get jobs again.
+func RunMachineResume(ctx context.Context, args MachineNameArgs) error {
+	return pauseMachine(ctx, args.Machine, false)
+}
+
+func pauseMachine(ctx context.Context, name string, paused bool) error {
+	c, err := connect(ctx)
+	if err != nil {
+		return err
+	}
+	m, err := c.PauseMachine(ctx, name, paused)
+	if err != nil {
+		return err
+	}
+	says := "takes jobs"
+	if m.Paused {
+		says = "takes no more jobs"
+	}
+	_, err = fmt.Fprintf(cli.Stdout(ctx), "%s %s\n", m.Name, says)
 	return err
 }
 

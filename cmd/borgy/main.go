@@ -58,6 +58,8 @@ var CLI = cli.Command{
 			{Name: "list", Handler: RunMachineList},
 			{Name: "approve", Handler: RunMachineApprove},
 			{Name: "capabilities", Handler: RunMachineCapabilities},
+			{Name: "pause", Handler: RunMachinePause},
+			{Name: "resume", Handler: RunMachineResume},
 			{Name: "remove", Handler: RunMachineRemove},
 		}},
 		{Name: "volume", Help: "Names directories of the machines, for jobs to use.", Commands: []*cli.Command{

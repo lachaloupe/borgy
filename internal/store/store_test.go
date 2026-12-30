@@ -95,7 +95,7 @@ func TestMachines(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "db"))
 	ctx := t.Context()
 	a := Machine{Name: "a", Info: runner.Info{CPU: 1, Mem: 2, GPUs: []runner.GPU{{ID: "g", Mem: 3}}, Capabilities: []string{"linux"}, Lacks: map[string]string{"docker": "no"}}}
-	b := Machine{Name: "b", Key: "k", Capabilities: []string{"tv"}, Volumes: map[string]string{"v": "/v"}}
+	b := Machine{Name: "b", Key: "k", Capabilities: []string{"tv"}, Volumes: map[string]string{"v": "/v"}, Paused: true}
 	for _, m := range []Machine{a, {Name: "b", Key: "k"}, b} {
 		if err := s.SaveMachine(ctx, m); err != nil {
 			t.Fatal(err)

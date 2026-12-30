@@ -109,6 +109,20 @@ main() {
 	ok 'everywhere' [ "$(echo "$jobs" | cut -d' ' -f2 | tr '\n' ' ')" = 'leader server pi ' ]
 	echo "$jobs" | while read -r id name; do has "$name" "  on $name" $leader borgy job logs --follow "$id"; done
 
+	# A machine that only leads.
+	has 'leader takes no more jobs' 'pause a machine' $leader borgy machine pause leader
+	refused 'takes no jobs until borgy machine resume leader' 'a command that does not say where' $leader borgy job run hostname
+	has server 'one that does' $leader borgy job run --on server hostname
+	ok 'it shows' listed '^leader online,paused'
+	has 'leader takes jobs' 'resume it' $leader borgy machine resume leader
+
+	# It may listen on one address, on the same port, and its machines stay.
+	ip=$($leader hostname -i)
+	has "https://$ip:2017/install" 'listen on one address' $leader borgy machine add --listen "$ip"
+	refused 'Could not connect' 'not on others' $leader curl -sSk https://127.0.0.1:2017/install
+	has server 'the machines are still there' $leader borgy job run --on server hostname
+	has 'https://leader:2017/install' 'on all of them again' $leader borgy machine add --listen :: --address leader
+
 	# A job goes on while its machine is cut off, while borgy restarts there, and while its leader does.
 	id=$($leader borgy job submit --on server sh -c 'i=0; while [ $i -lt 120 ]; do echo $i; i=$((i + 1)); sleep 0.1; done; exit 3')
 	until_ok sh -c "$leader borgy job logs $id | grep '^5$'"
