@@ -21,7 +21,6 @@ import (
 type ServiceRunArgs struct {
 	// Name for the service.
 	//cli:arg
-	//cli:required
 	Name string
 
 	// Command to run, and its arguments: the flags after it are its own.
@@ -71,6 +70,13 @@ type ServiceRunArgs struct {
 	// Labels for its jobs, NAME=VALUE.
 	//cli:alias=l
 	Label []string
+
+	// File that has all of it in JSON, instead of flags, as --dry-run writes it, or - for this command's input.
+	//cli:alias=f
+	File string
+
+	// Only write it in JSON, for --file.
+	DryRun bool
 }
 
 // publish reads PORT, PORT:TO or ADDRESS:PORT:TO.
@@ -99,7 +105,21 @@ func publish(s string) (job.Publish, error) {
 	return p, nil
 }
 
-func (args ServiceRunArgs) spec(remote bool) (job.ServiceSpec, error) {
+func (args ServiceRunArgs) spec(ctx context.Context, remote bool) (job.ServiceSpec, error) {
+	if args.File != "" {
+		s := job.ServiceSpec{Job: job.Spec{CPU: defaultCPU}}
+		if !only(args, ServiceRunArgs{CPU: defaultCPU / 1000, File: args.File, DryRun: args.DryRun}) {
+			return s, errFile
+		}
+		if err := read(ctx, args.File, &s); err != nil {
+			return s, err
+		}
+		return s, s.Check()
+	}
+	if args.Name == "" {
+		return job.ServiceSpec{}, errors.New("a service needs a name, or a --file")
+	}
+
 	s := job.ServiceSpec{Name: args.Name, Move: args.Move}
 	for _, text := range args.Publish {
 		p, err := publish(text)
@@ -112,7 +132,7 @@ func (args ServiceRunArgs) spec(remote bool) (job.ServiceSpec, error) {
 	s.Job, err = JobArgs{
 		Command: args.Command, Image: args.Image, Env: args.Env, Dir: args.Dir, CPU: args.CPU, Mem: args.Mem, GPU: args.GPU,
 		Volume: args.Volume, On: args.On, Need: args.Need, Label: args.Label,
-	}.spec(remote || args.Move)
+	}.spec(ctx, remote || args.Move)
 	if err == nil {
 		err = s.Check()
 	}
@@ -126,9 +146,12 @@ func RunServiceRun(ctx context.Context, args ServiceRunArgs) error {
 	if err != nil {
 		return err
 	}
-	spec, err := args.spec(cluster != nil)
+	spec, err := args.spec(ctx, cluster != nil)
 	if err != nil {
 		return err
+	}
+	if args.DryRun {
+		return write(cli.Stdout(ctx), spec)
 	}
 	c, err := connect(ctx)
 	if err != nil {

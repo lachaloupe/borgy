@@ -30,6 +30,13 @@ borgy only downloads an image that the machine lacks: `borgy job run --on NAME d
 
 A service starts again with the leader, so have borgy [start with the machine](daemon.md).
 
+`--dry-run` and `--file` work as for [jobs](jobs.md#in-a-file), such as to keep a service in Git:
+
+```sh
+borgy service run web --image nginx:alpine --publish 8080:80 --dry-run >web.json
+borgy service run --file web.json
+```
+
 ## Where others find it
 
 `--publish 8080:80` has the port 8080 of the leader's machine lead to the service's port 80, on whichever machine it runs: the address stays the same if it moves.

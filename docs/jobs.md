@@ -55,6 +55,20 @@ A command isn't in a container, and gets the volume's directory in a variable in
 
 borgy copies nothing, and never removes a volume's files, even with `borgy volume remove`.
 
+## In a file
+
+`--dry-run` writes the job in JSON instead of running it, and `--file` takes it back:
+
+```sh
+borgy job run --image alpine:3 --cpu 0.5 --mem 1G --dry-run sh -c 'echo hello' >hello.json
+borgy job run --file hello.json
+```
+
+The file is what the [API](#over-http) takes, and has all of the job: no other flag goes with it.
+`cpu` is in thousandths of a CPU, 1000 by default, and `mem` in bytes.
+borgy refuses a name that it doesn't know, or that comes twice, so that a mistake doesn't go unseen.
+A path is from the root, as the file may be read from anywhere.
+
 ## Inside a job that runs
 
 ```sh

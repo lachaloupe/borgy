@@ -72,6 +72,11 @@ dir=$HOME/.local/share/borgy/jobs/$(borgy service list | grep '^talk ' | tr -s '
 ok 'it takes no more room' [ "$(du -k "$dir/stdout" | cut -f1)" -lt 45000 ]
 borgy service remove talk
 
+borgy service run web --publish 8080:8081 --dry-run -- sh -c 'exec nc -lk -p 8081 -e echo file 2>/dev/null' >web.json
+has 'web ' 'one in a file' borgy service run --file web.json
+until_ok reach file
+refused 'needs a name' 'one without a name' borgy service run --image alpine:3
+
 has 'web ' 'one that takes time to end' borgy service run web -- sh -c 'trap "sleep 3; echo last words; exit" TERM; echo ready; while :; do sleep 0.1; done'
 borgy service logs --follow web >/tmp/logs 2>&1 &
 logs=$!

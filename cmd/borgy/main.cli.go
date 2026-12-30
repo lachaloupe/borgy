@@ -131,6 +131,14 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 								s.Label = p.Value.([]string)
 							}
 
+							if p := cmd.Args[12]; p.Value != nil {
+								s.File = p.Value.(string)
+							}
+
+							if p := cmd.Args[13]; p.Value != nil {
+								s.DryRun = p.Value.(bool)
+							}
+
 							if err := (RunJobRun)(ctx, s); err != nil {
 								return ctx, err
 							}
@@ -216,6 +224,17 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 								Aliases: []string{"l"},
 								Help:    "Labels that say what it is for, NAME=VALUE, such as agent=claude: borgy job list shows them, and finds jobs by them.",
 							},
+							{
+								Name:    "file",
+								Type:    "string",
+								Aliases: []string{"f"},
+								Help:    "File that has all of it in JSON, instead of flags, as --dry-run writes it, or - for this command's input.",
+							},
+							{
+								Name: "dry-run",
+								Type: "bool",
+								Help: "Only write it in JSON, for --file.",
+							},
 						},
 					},
 					{
@@ -271,6 +290,14 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 
 							if p := cmd.Args[11]; p.Value != nil {
 								s.Label = p.Value.([]string)
+							}
+
+							if p := cmd.Args[12]; p.Value != nil {
+								s.File = p.Value.(string)
+							}
+
+							if p := cmd.Args[13]; p.Value != nil {
+								s.DryRun = p.Value.(bool)
 							}
 
 							if err := (RunJobSubmit)(ctx, s); err != nil {
@@ -357,6 +384,17 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 								Type:    "[]string",
 								Aliases: []string{"l"},
 								Help:    "Labels that say what it is for, NAME=VALUE, such as agent=claude: borgy job list shows them, and finds jobs by them.",
+							},
+							{
+								Name:    "file",
+								Type:    "string",
+								Aliases: []string{"f"},
+								Help:    "File that has all of it in JSON, instead of flags, as --dry-run writes it, or - for this command's input.",
+							},
+							{
+								Name: "dry-run",
+								Type: "bool",
+								Help: "Only write it in JSON, for --file.",
 							},
 						},
 					},
@@ -621,6 +659,14 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 								s.Label = p.Value.([]string)
 							}
 
+							if p := cmd.Args[14]; p.Value != nil {
+								s.File = p.Value.(string)
+							}
+
+							if p := cmd.Args[15]; p.Value != nil {
+								s.DryRun = p.Value.(bool)
+							}
+
 							if err := (RunServiceRun)(ctx, s); err != nil {
 								return ctx, err
 							}
@@ -634,7 +680,6 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 								Name:       "name",
 								Type:       "string",
 								Help:       "Name for the service.",
-								Required:   true,
 								Positional: 1,
 							},
 							{
@@ -718,6 +763,17 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 								Type:    "[]string",
 								Aliases: []string{"l"},
 								Help:    "Labels for its jobs, NAME=VALUE.",
+							},
+							{
+								Name:    "file",
+								Type:    "string",
+								Aliases: []string{"f"},
+								Help:    "File that has all of it in JSON, instead of flags, as --dry-run writes it, or - for this command's input.",
+							},
+							{
+								Name: "dry-run",
+								Type: "bool",
+								Help: "Only write it in JSON, for --file.",
 							},
 						},
 					},

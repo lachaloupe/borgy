@@ -26,6 +26,14 @@ refused 'docker is unavailable' 'an image without Docker' borgy job run --image 
 has 'one two three' 'all that goes to /dev/stdout' sh -c 'echo $(borgy job run -- sh -c "echo one; echo two >/dev/stdout; echo three >/dev/stdout")'
 has 'done' 'it does not wait for what left it' timeout 20 borgy job run -- sh -c 'setsid sleep 60 & echo done'
 
+# In a file.
+borgy job run -e a=b --cpu 0.5 --dry-run -- sh -c 'echo "<$a> $(pwd)"' >job.json
+has '<b> /tmp' 'a job in a file' sh -c 'cd / && borgy job run --file /tmp/job.json'
+has '<b> /tmp' 'from the input' sh -c 'borgy job run --file - <job.json'
+refused 'only --dry-run goes with it' 'a file and flags' borgy job run --file job.json true
+echo '{"command":["true"],"gpus":1}' >job.json
+refused 'gpus' 'a name that means nothing' borgy job run --file job.json
+
 # Volumes, and GPUs, by what their driver would say.
 has '/.local/share/borgy/volumes/data on' 'a volume' borgy volume add data
 ok 'write to it' borgy job run -v data sh -c 'echo kept >"$BORGY_VOLUME_DATA/a"'

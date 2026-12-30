@@ -67,10 +67,28 @@ type JobArgs struct {
 	// Labels that say what it is for, NAME=VALUE, such as agent=claude: borgy job list shows them, and finds jobs by them.
 	//cli:alias=l
 	Label []string
+
+	// File that has all of it in JSON, instead of flags, as --dry-run writes it, or - for this command's input.
+	//cli:alias=f
+	File string
+
+	// Only write it in JSON, for --file.
+	DryRun bool
 }
 
 // spec is the job, for this machine's own cluster or for another, remote.
-func (args JobArgs) spec(remote bool) (job.Spec, error) {
+func (args JobArgs) spec(ctx context.Context, remote bool) (job.Spec, error) {
+	if args.File != "" {
+		s := job.Spec{CPU: defaultCPU}
+		if !only(args, JobArgs{CPU: defaultCPU / 1000, File: args.File, DryRun: args.DryRun, Everywhere: args.Everywhere}) {
+			return s, errFile
+		}
+		if err := read(ctx, args.File, &s); err != nil {
+			return s, err
+		}
+		return s, s.Check()
+	}
+
 	s := job.Spec{Image: args.Image, Command: args.Command, Dir: args.Dir, CPU: int64(args.CPU*1000 + 0.5), Mem: int64(args.Mem), GPU: args.GPU, Machine: args.On, Needs: args.Need}
 	elsewhere := remote || args.On != "" || len(args.Need) > 0 || args.Everywhere
 	switch {
@@ -114,15 +132,21 @@ func (args JobArgs) spec(remote bool) (job.Spec, error) {
 	return s, s.Check()
 }
 
-// prepare returns the job, and the cluster that it goes to.
+// defaultCPU is what --cpu is by default, in thousandths.
+const defaultCPU = 1000
+
+// prepare returns the job, and the cluster that it goes to, or none for --dry-run, which only writes the job.
 func (args JobArgs) prepare(ctx context.Context) (job.Spec, *api.Client, error) {
 	cluster, err := current(ctx)
 	if err != nil {
 		return job.Spec{}, nil, err
 	}
-	spec, err := args.spec(cluster != nil)
+	spec, err := args.spec(ctx, cluster != nil)
 	if err != nil {
 		return spec, nil, err
+	}
+	if args.DryRun {
+		return spec, nil, write(cli.Stdout(ctx), spec)
 	}
 	c, err := connect(ctx)
 	return spec, c, err
@@ -131,7 +155,7 @@ func (args JobArgs) prepare(ctx context.Context) (job.Spec, *api.Client, error) 
 func submit(ctx context.Context, args JobArgs) (*api.Client, job.Job, error) {
 	var j job.Job
 	spec, c, err := args.prepare(ctx)
-	if err != nil {
+	if err != nil || c == nil {
 		return nil, j, err
 	}
 	j, err = c.Submit(ctx, spec)
@@ -145,7 +169,7 @@ func RunJobRun(ctx context.Context, args JobArgs) error {
 		return errors.New("only borgy job submit takes --everywhere")
 	}
 	c, j, err := submit(ctx, args)
-	if err != nil {
+	if err != nil || c == nil {
 		return err
 	}
 	stderr := cli.Stderr(ctx)
@@ -226,7 +250,7 @@ func logs(ctx context.Context, c *api.Client, id string, p *api.Logs) (job.Job, 
 func RunJobSubmit(ctx context.Context, args JobArgs) error {
 	if args.Everywhere {
 		spec, c, err := args.prepare(ctx)
-		if err != nil {
+		if err != nil || c == nil {
 			return err
 		}
 		jobs, err := c.SubmitEverywhere(ctx, spec)
@@ -235,8 +259,8 @@ func RunJobSubmit(ctx context.Context, args JobArgs) error {
 		}
 		return err
 	}
-	_, j, err := submit(ctx, args)
-	if err != nil {
+	c, j, err := submit(ctx, args)
+	if err != nil || c == nil {
 		return err
 	}
 	_, err = fmt.Fprintln(cli.Stdout(ctx), j.ID)
