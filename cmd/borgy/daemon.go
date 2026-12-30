@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"github.com/lachaloupe/borgy/internal/leader"
 	"github.com/lachaloupe/borgy/internal/runner"
 	"github.com/lachaloupe/borgy/internal/service"
+	"github.com/lachaloupe/borgy/internal/worker"
 	"github.com/lachaloupe/cli"
 )
 
@@ -33,7 +35,7 @@ func home(ctx context.Context) (string, error) {
 	return dir, os.MkdirAll(dir, 0o700)
 }
 
-// Files of the directory, besides the leader's.
+// Files of the directory, besides the leader's and the worker's.
 const (
 	socketFile = "borgy.sock"
 	lockFile   = "daemon.lock"
@@ -65,7 +67,7 @@ func RunDaemonRun(ctx context.Context) error {
 	return err
 }
 
-// runDaemon leads the cluster of a directory until ctx ends, and returns the file that borgy is.
+// runDaemon leads the cluster of a directory, or works for the leader of another, until ctx ends, and returns the file that borgy is.
 func runDaemon(ctx context.Context, dir string, umask int) (exe string, err error) {
 	lock, err := runner.Lock(filepath.Join(dir, lockFile))
 	if errors.Is(err, runner.ErrLocked) {
@@ -83,7 +85,14 @@ func runDaemon(ctx context.Context, dir string, umask int) (exe string, err erro
 	}
 	dirs, socket := runner.Dirs(filepath.Join(dir, leader.JobsDir)), filepath.Join(dir, socketFile)
 	local := &runner.Local{Command: runner.Command{Dirs: dirs, Exe: exe, Umask: umask}, Docker: runner.Docker{Dirs: dirs}}
-	return exe, leader.Run(ctx, dir, socket, local)
+	config, err := worker.ReadConfig(dir)
+	if err != nil {
+		return "", err
+	}
+	if config != nil {
+		return exe, worker.Run(ctx, dir, socket, config, local)
+	}
+	return exe, leader.Run(ctx, dir, socket, cli.Version, local)
 }
 
 // daemonArgs are the command that runs borgy in the foreground.
@@ -122,7 +131,7 @@ func installDaemon(ctx context.Context, dir string) error {
 		return errors.New("the service is for another directory than " + dir + ": remove it first, with borgy daemon uninstall")
 	}
 	s := service.Service{Args: args, Log: filepath.Join(dir, logFile)}
-	for _, name := range []string{"HOME", "PATH", "DOCKER_HOST"} {
+	for _, name := range []string{"HOME", "PATH", "DOCKER_HOST", leader.ReleasesEnv} {
 		if v, ok := os.LookupEnv(name); ok {
 			s.Env = append(s.Env, name+"="+v)
 		}
@@ -167,6 +176,10 @@ func RunDaemonStatus(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	config, err := worker.ReadConfig(dir)
+	if err != nil {
+		return err
+	}
 	args, err := daemonArgs(dir)
 	if err != nil {
 		return err
@@ -186,8 +199,23 @@ func RunDaemonStatus(ctx context.Context) error {
 	case !answers(dir):
 		return fmt.Errorf("process %d runs, but doesn't answer", pid)
 	}
-	_, err = fmt.Fprintf(cli.Stdout(ctx), "runs: process %d\n", pid)
-	return err
+	fmt.Fprintf(cli.Stdout(ctx), "runs: process %d\n", pid)
+	if config == nil {
+		return nil
+	}
+	c, err := connect(ctx)
+	if err != nil {
+		return err
+	}
+	w, err := c.Worker(ctx)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(cli.Stdout(ctx), "works for: %s\nas: %s\nkey: %s\n", w.Leader, cmp.Or(w.Name, "-"), w.Key)
+	if w.State != api.Online {
+		return fmt.Errorf("%s: %s", w.State, w.Error)
+	}
+	return nil
 }
 
 type DaemonLogsArgs struct {

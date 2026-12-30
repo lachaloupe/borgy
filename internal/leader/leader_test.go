@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/lachaloupe/borgy/internal/job"
+	"github.com/lachaloupe/borgy/internal/release"
 	"github.com/lachaloupe/borgy/internal/runner"
 	"github.com/lachaloupe/borgy/internal/store"
 )
@@ -28,7 +28,7 @@ type fake struct {
 
 // newFake runs jobs on a machine with 4 CPUs and 100 bytes of memory.
 func newFake() *fake {
-	return &fake{jobs: map[string]runner.Status{}, starts: map[string]int{}, info: runner.Info{CPU: 4000, Mem: 100}}
+	return &fake{jobs: map[string]runner.Status{}, starts: map[string]int{}, info: runner.Info{Protocol: runner.Protocol, CPU: 4000, Mem: 100, Capabilities: []string{"docker"}}}
 }
 
 func (f *fake) set(id string, s runner.Status) {
@@ -100,8 +100,9 @@ func (f *fake) Remove(_ context.Context, j job.Job) error {
 func lead(t *testing.T, s *store.Store, f *fake) (l *Leader, end func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
-	l = &Leader{store: s, runner: f, retry: time.Second}
-	if err := l.start(ctx); err != nil {
+	l = &Leader{store: s, retry: time.Second, home: t.TempDir()}
+	l.builds = release.New(filepath.Join(l.home, buildsDir), "", "")
+	if err := l.start(ctx, f); err != nil {
 		t.Fatal(err)
 	}
 	return l, func() {
@@ -189,8 +190,8 @@ func TestStop(t *testing.T) {
 		if f.starts[waiting] != 0 {
 			t.Error("a job that was stopped before it started did start")
 		}
-		if l.freeCPU != l.info.CPU {
-			t.Errorf("%d of %d CPUs are free", l.freeCPU, l.info.CPU)
+		if m := l.machines[0]; m.freeCPU != m.Info.CPU {
+			t.Errorf("%d of %d CPUs are free", m.freeCPU, m.Info.CPU)
 		}
 	})
 }
@@ -238,65 +239,36 @@ func TestUnavailable(t *testing.T) {
 	})
 }
 
-// What is left of a job goes away, even if Docker or the leader does first.
+// What is left of a job goes away, even if its machine or the leader does first.
 func TestClean(t *testing.T) {
 	check(t, func(t *testing.T, s *store.Store, f *fake) {
 		l, end := lead(t, s, f)
-		id := submit(t, l, 1, 0)
-		want(t, l, id, job.Running)
-		l.mu.Lock()
-		e := l.active[id]
-		l.mu.Unlock()
-		f.mu.Lock()
-		f.down = true
-		f.mu.Unlock()
-		l.jobs.Go(func() { l.end(e, runner.Status{Phase: runner.Ended}) })
-		want(t, l, id, job.Succeeded)
-		end()
-		if len(f.jobs) != 1 {
-			t.Error("it is gone already")
-		}
-
-		f.down = false
-		l, end = lead(t, s, f)
-		defer end()
-		want(t, l, id, job.Succeeded)
-		if left, err := s.Remaining(t.Context()); err != nil || len(left) != 0 || len(f.jobs) != 0 {
-			t.Errorf("%+v is left, %v", left, err)
-		}
-	})
-}
-
-// Docker may start after borgy, for a job that waited or a new one.
-func TestDockerLater(t *testing.T) {
-	check(t, func(t *testing.T, s *store.Store, f *fake) {
-		docker := func(why string) {
-			f.mu.Lock()
-			defer f.mu.Unlock()
-			f.info.NoDocker = why
-		}
-		image := job.Spec{Image: "i", CPU: 3000}
-		l, end := lead(t, s, f)
-		first := submit(t, l, 4000, 0)
-		waits, err := l.submit(t.Context(), image)
+		pi := newFake()
+		m := join(t, l, "pi", pi, pi.info)
+		j, err := l.submit(t.Context(), job.Spec{Command: []string{"x"}, CPU: 1, Machine: "pi"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		want(t, l, first, job.Running)
+		want(t, l, j.ID, job.Running)
+		l.mu.Lock()
+		e := l.active[j.ID]
+		m.runner = nil
+		l.mu.Unlock()
+		l.jobs.Go(func() { l.end(e, runner.Status{Phase: runner.Ended}) })
+		want(t, l, j.ID, job.Succeeded)
 		end()
-		docker("docker sleeps")
+		if len(pi.jobs) != 1 {
+			t.Error("it is gone already")
+		}
+
 		l, end = lead(t, s, f)
 		defer end()
-		if _, err := l.submit(t.Context(), image); err == nil || !strings.Contains(err.Error(), "could ever run it: docker sleeps") {
-			t.Errorf("got %v", err)
-		}
-		f.set(first, runner.Status{Phase: runner.Ended})
-		want(t, l, waits.ID, job.Queued)
-		docker("")
-		time.Sleep(10 * time.Second)
-		want(t, l, waits.ID, job.Running)
-		if _, err := l.submit(t.Context(), image); err != nil {
-			t.Error(err)
+		l.mu.Lock()
+		l.named("pi").runner = pi
+		l.mu.Unlock()
+		want(t, l, j.ID, job.Succeeded)
+		if left, err := s.Remaining(t.Context()); err != nil || len(left) != 0 || len(pi.jobs) != 0 {
+			t.Errorf("%+v is left, %v", left, err)
 		}
 	})
 }

@@ -2,12 +2,15 @@
 package leader
 
 import (
+	"cmp"
 	"context"
 	"errors"
-	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
+	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"sync"
@@ -15,11 +18,13 @@ import (
 
 	"github.com/lachaloupe/borgy/internal/api"
 	"github.com/lachaloupe/borgy/internal/job"
+	"github.com/lachaloupe/borgy/internal/release"
 	"github.com/lachaloupe/borgy/internal/runner"
 	"github.com/lachaloupe/borgy/internal/store"
+	"github.com/lachaloupe/borgy/internal/worker"
 )
 
-// cleanTime is how long to wait to remove what is left of a job.
+// cleanTime is how long to wait for a machine to remove what is left of a job.
 const cleanTime = 10 * time.Second
 
 // Files of a cluster's directory.
@@ -28,27 +33,28 @@ const (
 	JobsDir  = "jobs"
 )
 
-// Runner is what a leader runs jobs with, on its machine.
-type Runner interface {
-	runner.Runner
-	Info(context.Context) (runner.Info, error)
-}
-
 // Leader is the leader of a cluster.
 type Leader struct {
-	store  *store.Store
-	dirs   runner.Dirs
-	runner Runner
+	store *store.Store
+	dirs  runner.Dirs
+	home  string
+	// exe is borgy itself, for the machines that join.
+	exe string
+	// builds are borgy for other systems.
+	builds *release.Builds
 	ctx    context.Context
 	// jobs are what goes on until ctx ends.
 	jobs sync.WaitGroup
 	// How long to wait before asking again what didn't answer.
 	retry time.Duration
+	door  door
 
 	mu sync.Mutex
-	// info is what the machine has, and freeCPU and freeMem what its jobs leave.
-	info             runner.Info
-	freeCPU, freeMem int64
+	// machines are in the order that jobs are offered to them, the leader's own first.
+	machines []*machine
+	// pending are the machines that ask to join, by key, and invites the invitations, by token.
+	pending map[string]*asks
+	invites map[string]invite
 	// active are the jobs that haven't ended, by ID.
 	active map[string]*entry
 	// queue are those that wait, the oldest first.
@@ -57,7 +63,8 @@ type Leader struct {
 
 // entry is a job that hasn't ended.
 type entry struct {
-	job job.Job // under Leader.mu
+	job     job.Job  // under Leader.mu
+	machine *machine // that runs it, if any does yet, under Leader.mu
 	// stop is closed when someone asks to stop the job, and done when it ended.
 	stop, done chan struct{}
 }
@@ -70,21 +77,39 @@ func newEntry(j job.Job) *entry {
 	return e
 }
 
-// Run is the leader of the cluster in the directory home until ctx ends: its jobs go on.
-func Run(ctx context.Context, home, socket string, local *runner.Local) error {
+// HasCluster says if the directory home has a cluster of its own.
+func HasCluster(home string) (bool, error) {
+	_, err := os.Stat(filepath.Join(home, database))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// ReleasesEnv is the variable that has the URL of a mirror of borgy's releases.
+const ReleasesEnv = "BORGY_RELEASES"
+
+// Run is the leader of the cluster in the directory home, of a version of borgy, until ctx ends: its jobs go on.
+func Run(ctx context.Context, home, socket, version string, local *runner.Local) error {
 	s, err := store.Open(filepath.Join(home, database))
 	if err != nil {
 		return err
 	}
 	defer s.Close()
 	local.Docker.Cluster = s.Cluster
-	l := &Leader{store: s, dirs: local.Command.Dirs, runner: local, retry: 2 * time.Second}
+	l := &Leader{store: s, dirs: local.Command.Dirs, home: home, exe: local.Command.Exe, retry: 2 * time.Second}
+	l.builds = release.New(filepath.Join(home, buildsDir), version, cmp.Or(os.Getenv(ReleasesEnv), release.URL))
+	if runtime.GOOS == "linux" {
+		// This version, even if there is another in its place since.
+		l.exe = "/proc/self/exe"
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer l.jobs.Wait()
 	defer cancel()
-	if err := l.start(ctx); err != nil {
+	if err := l.start(ctx, local); err != nil {
 		return err
 	}
+	l.jobs.Go(l.keepOpen)
 	ln, err := api.ListenUnix(socket)
 	if err != nil {
 		return err
@@ -93,9 +118,13 @@ func Run(ctx context.Context, home, socket string, local *runner.Local) error {
 	return api.Serve(ctx, ln, &http.Server{Handler: l.handler()})
 }
 
-// start goes on with the jobs that a leader before this one had.
-func (l *Leader) start(ctx context.Context) error {
-	info, err := l.runner.Info(ctx)
+// start goes on with the jobs that a leader before this one had. local is its own machine.
+func (l *Leader) start(ctx context.Context, local worker.Runner) error {
+	info, err := local.Info(ctx)
+	if err != nil {
+		return err
+	}
+	machines, err := l.store.Machines(ctx)
 	if err != nil {
 		return err
 	}
@@ -109,8 +138,23 @@ func (l *Leader) start(ctx context.Context) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.ctx, l.active = ctx, map[string]*entry{}
-	l.info, l.freeCPU, l.freeMem = info, info.CPU, info.Mem
+	l.ctx = ctx
+	l.active, l.pending, l.invites = map[string]*entry{}, map[string]*asks{}, map[string]invite{}
+	for _, m := range machines {
+		l.machines = append(l.machines, &machine{Machine: m, freeCPU: m.Info.CPU, freeMem: m.Info.Mem})
+	}
+	if len(l.machines) == 0 {
+		host, err := os.Hostname()
+		if err != nil {
+			return err
+		}
+		if _, err := l.add(ctx, "", "", host, info); err != nil {
+			return err
+		}
+	}
+	own := l.machines[0]
+	l.update(own, info)
+	own.runner = local
 	for _, j := range jobs {
 		e := newEntry(j)
 		l.active[j.ID] = e
@@ -119,17 +163,25 @@ func (l *Leader) start(ctx context.Context) error {
 			continue
 		}
 		slog.Info("found again", "job", j.ID, "state", j.State)
-		l.launch(e)
+		m := l.named(j.Machine)
+		if m == nil {
+			m = &machine{removed: true}
+		}
+		l.launch(e, m)
 	}
 	for _, j := range remaining {
-		l.jobs.Go(func() { l.clean(j) })
+		m := l.named(j.Machine)
+		if m == nil {
+			m = &machine{removed: true}
+		}
+		l.jobs.Go(func() { l.clean(j, m) })
 	}
 	l.schedule()
 	l.jobs.Go(l.lookAgain)
 	return nil
 }
 
-// lookAgain looks at what the machine has, as long as a job waits that it couldn't run: Docker may start after borgy, such as with the machine.
+// lookAgain asks the machines what they have, as long as a job waits that none of those that are online could run: Docker may start after borgy, such as with the machine.
 func (l *Leader) lookAgain() {
 	for {
 		select {
@@ -138,7 +190,7 @@ func (l *Leader) lookAgain() {
 		case <-time.After(10 * time.Second):
 		}
 		l.mu.Lock()
-		waits := slices.ContainsFunc(l.queue, func(e *entry) bool { return l.refuses(&e.job.Spec) != "" })
+		waits := slices.ContainsFunc(l.queue, func(e *entry) bool { return l.unknown(&e.job.Spec) })
 		l.mu.Unlock()
 		if !waits {
 			continue
@@ -150,50 +202,19 @@ func (l *Leader) lookAgain() {
 	}
 }
 
-// refuses says why the machine could never run a job, or nothing if it could. l.mu is locked.
-func (l *Leader) refuses(s *job.Spec) string {
-	switch {
-	case s.CPU > l.info.CPU:
-		return fmt.Sprintf("it needs %s CPUs, and this one has %s", cpus(s.CPU), cpus(l.info.CPU))
-	case s.Mem > l.info.Mem:
-		return fmt.Sprintf("it needs %d MiB of memory, and this one has %d", s.Mem>>20, l.info.Mem>>20)
-	case s.Image != "":
-		return l.info.NoDocker
+// unknown says if no machine that is online could run a job, as far as this leader knows, though one may have changed. l.mu is locked.
+func (l *Leader) unknown(s *job.Spec) bool {
+	some := false
+	for _, m := range l.machines {
+		if m.runner == nil || s.Machine != "" && s.Machine != m.Name {
+			continue
+		}
+		if m.refuses(s) == "" {
+			return false
+		}
+		some = true
 	}
-	return ""
-}
-
-// place says why no machine could ever run a job, if so.
-func (l *Leader) place(ctx context.Context, s *job.Spec) error {
-	why := func() string {
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		return l.refuses(s)
-	}
-	if why() == "" {
-		return nil
-	}
-	// Docker may have started since.
-	l.refresh(ctx)
-	if why := why(); why != "" {
-		return api.Refuse(fmt.Errorf("no machine could ever run it: %s", why))
-	}
-	return nil
-}
-
-// refresh looks at what the machine has.
-func (l *Leader) refresh(ctx context.Context) {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	info, err := l.runner.Info(ctx)
-	if err != nil {
-		return
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.freeCPU += info.CPU - l.info.CPU
-	l.freeMem += info.Mem - l.info.Mem
-	l.info = info
+	return some
 }
 
 // submit adds a job, which starts now if it can.
@@ -201,20 +222,72 @@ func (l *Leader) submit(ctx context.Context, spec job.Spec) (job.Job, error) {
 	if err := spec.Check(); err != nil {
 		return job.Job{}, api.Refuse(err)
 	}
-	if err := l.place(ctx, &spec); err != nil {
+	l.setMachine(&spec)
+	if _, err := l.place(ctx, &spec); err != nil {
 		return job.Job{}, err
 	}
-	j := job.Job{ID: job.NewID(), Account: job.Local, Owner: job.Local, Spec: spec, State: job.Queued, Created: time.Now()}
+	return l.addJob(ctx, spec)
+}
+
+// addJob adds a job that has a place.
+func (l *Leader) addJob(ctx context.Context, spec job.Spec) (job.Job, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if err := l.store.Add(ctx, j); err != nil {
+	e, err := l.enqueue(ctx, spec)
+	if err != nil {
 		return job.Job{}, err
+	}
+	l.schedule()
+	return e.job, nil
+}
+
+// setMachine has a job run on the leader's machine if it doesn't say where it runs, and may only make sense there, as a command does.
+func (l *Leader) setMachine(s *job.Spec) {
+	if s.Image == "" && s.Machine == "" && len(s.Needs) == 0 {
+		l.mu.Lock()
+		s.Machine = l.machines[0].Name
+		l.mu.Unlock()
+	}
+}
+
+// submitEverywhere adds a job for each machine that could run it: those that are offline, or that have yet to be upgraded, run theirs later.
+func (l *Leader) submitEverywhere(ctx context.Context, spec job.Spec) ([]job.Job, error) {
+	if err := spec.Check(); err != nil {
+		return nil, api.Refuse(err)
+	}
+	if spec.Machine != "" {
+		return nil, api.Refuse(errors.New("a job that runs everywhere can't name a machine"))
+	}
+	// Those that aren't sure to have what it needs may have it by now.
+	l.refresh(ctx)
+	l.mu.Lock()
+	names, err := l.placesNow(&spec, true)
+	l.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	var jobs []job.Job
+	for _, name := range names {
+		spec.Machine = name
+		j, err := l.addJob(ctx, spec)
+		if err != nil {
+			return nil, err
+		}
+		jobs = append(jobs, j)
+	}
+	return jobs, nil
+}
+
+// enqueue adds a job, for schedule to start. l.mu is locked.
+func (l *Leader) enqueue(ctx context.Context, spec job.Spec) (*entry, error) {
+	j := job.Job{ID: job.NewID(), Account: job.Local, Owner: job.Local, Spec: spec, State: job.Queued, Created: time.Now()}
+	if err := l.store.Add(ctx, j); err != nil {
+		return nil, err
 	}
 	e := newEntry(j)
 	l.active[j.ID] = e
 	l.queue = append(l.queue, e)
-	l.schedule()
-	return e.job, nil
+	return e, nil
 }
 
 func cpus(n int64) string { return strconv.FormatFloat(float64(n)/1000, 'f', -1, 64) }
@@ -228,21 +301,24 @@ func (l *Leader) schedule() {
 			return true
 		}
 		s := &e.job.Spec
-		if s.CPU > l.freeCPU || s.Mem > l.freeMem || l.refuses(s) != "" {
-			return false
+		for _, m := range l.machines {
+			if !m.fits(s) {
+				continue
+			}
+			e.job.State, e.job.Machine = job.Starting, m.Name
+			l.save(e.job)
+			l.launch(e, m)
+			return true
 		}
-		e.job.State = job.Starting
-		l.save(e.job)
-		l.launch(e)
-		return true
+		return false
 	})
 }
 
-// launch follows a job until it ends. l.mu is locked.
-func (l *Leader) launch(e *entry) {
-	l.freeCPU -= e.job.Spec.CPU
-	l.freeMem -= e.job.Spec.Mem
-	l.jobs.Go(func() { l.follow(e) })
+// launch follows a job on its machine until it ends. l.mu is locked.
+func (l *Leader) launch(e *entry, m *machine) {
+	e.machine = m
+	m.take(&e.job, true)
+	l.jobs.Go(func() { l.follow(e, m) })
 }
 
 // save writes a job, and only logs an error: what runs the job knows what became of it, and the next leader asks. l.mu is locked.
@@ -253,11 +329,10 @@ func (l *Leader) save(j job.Job) {
 }
 
 // follow brings a job to its end, from wherever it is at: a new job, or one that another leader started.
-func (l *Leader) follow(e *entry) {
+func (l *Leader) follow(e *entry, m *machine) {
 	l.mu.Lock()
 	j := e.job
 	l.mu.Unlock()
-	r := l.runner
 	log := slog.With("job", j.ID)
 
 	// Until someone asks to stop the job.
@@ -275,6 +350,7 @@ func (l *Leader) follow(e *entry) {
 	started := false // by this leader
 	problem := ""    // the last one
 	for l.ctx.Err() == nil {
+		r := l.runnerOf(m)
 		s, err := r.Status(l.ctx, j)
 		stop := false
 		select {
@@ -296,7 +372,7 @@ func (l *Leader) follow(e *entry) {
 			l.end(e, s)
 			return
 		case s.Phase == runner.Lost, s.Phase == runner.Missing && j.State == job.Running:
-			l.end(e, runner.Status{Phase: runner.Lost, Error: "nobody saw its end: did the machine restart?"})
+			l.end(e, runner.Status{Phase: runner.Lost, Error: cmp.Or(s.Error, "nobody saw its end: did the machine restart?")})
 			return
 		case s.Phase == runner.Missing && stop:
 			l.end(e, runner.Status{})
@@ -331,7 +407,7 @@ func (l *Leader) follow(e *entry) {
 			}
 		}
 		if err != nil && l.ctx.Err() == nil {
-			// Docker may be away for long.
+			// A machine may be offline for days.
 			if err.Error() != problem {
 				log.Warn("try again until it works", "error", err)
 			}
@@ -359,26 +435,25 @@ func dateOr(t, other time.Time) time.Time {
 	return t
 }
 
-// end ends a job, gives what it had to others, and leaves nothing of it.
+// end ends a job, gives what it had to others, and leaves nothing of it on its machine.
 func (l *Leader) end(e *entry, s runner.Status) {
 	l.mu.Lock()
 	e.job.Remains = true
 	l.finish(e, s)
-	ended := e.job
-	l.freeCPU += ended.Spec.CPU
-	l.freeMem += ended.Spec.Mem
+	ended, m := e.job, e.machine
+	m.take(&ended, false)
 	l.schedule()
 	l.mu.Unlock()
-	l.clean(ended)
+	l.clean(ended, m)
 }
 
-// clean removes what is left of a job that ended, once Docker is there if it needs it.
+// clean removes what is left of a job that ended, once its machine is there.
 // If this leader ends before, the next one does it.
-func (l *Leader) clean(j job.Job) {
+func (l *Leader) clean(j job.Job, m *machine) {
 	for {
 		// It takes little time, so a leader that ends still does it.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(l.ctx), cleanTime)
-		err := l.runner.Remove(ctx, j)
+		err := l.runnerOf(m).Remove(ctx, j)
 		cancel()
 		if !errors.Is(err, runner.ErrUnavailable) && !errors.Is(err, context.DeadlineExceeded) {
 			if err != nil {

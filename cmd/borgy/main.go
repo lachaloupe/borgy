@@ -36,6 +36,15 @@ var CLI = cli.Command{
 			{Name: "logs", Handler: RunJobLogs},
 			{Name: "stop", Handler: RunJobStop},
 		}},
+		{Name: "machine", Help: "Adds machines that run jobs, and shows them.", Commands: []*cli.Command{
+			{Name: "add", Handler: RunMachineAdd},
+			{Name: "list", Handler: RunMachineList},
+			{Name: "approve", Handler: RunMachineApprove},
+			{Name: "capabilities", Handler: RunMachineCapabilities},
+			{Name: "remove", Handler: RunMachineRemove},
+		}},
+		{Name: "join", Handler: RunJoin},
+		{Name: "leave", Handler: RunLeave},
 		{Name: "daemon", Help: "Runs borgy in the background, which the other commands start if it doesn't run.", Commands: []*cli.Command{
 			{Name: "install", Handler: RunDaemonInstall},
 			{Name: "uninstall", Handler: RunDaemonUninstall},

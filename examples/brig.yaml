@@ -9,10 +9,10 @@ rules:
     when: op.kind == "http" && op.host == "borgy.internal" && op.http.method == "GET" && op.http.path.matches("^/v1/jobs(/[a-z0-9]+/logs)?$")
     local: true
   - name: upgrade packages, and nothing else, as jobs that say which agent submits them
-    when: op.kind == "http" && op.host == "borgy.internal" && op.http.method == "POST" && op.http.path == "/v1/jobs"
+    when: op.kind == "http" && op.host == "borgy.internal" && op.http.method == "POST" && op.http.path in ["/v1/jobs", "/v1/jobs/everywhere"]
     # The keys it allows, rather than those it refuses: variables could have the command do something else.
     allow: >
-      op.http.json.all(k, k in ["command", "cpu", "labels"]) &&
+      op.http.json.all(k, k in ["command", "cpu", "labels", "machine"]) &&
       op.http.json.labels.agent == "it" &&
       op.http.json.command in [["apt-get", "update"], ["apt-get", "upgrade", "--yes"]]
     local: true

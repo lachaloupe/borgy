@@ -36,12 +36,12 @@ const (
 
 // Status is what became of a job.
 type Status struct {
-	Phase    Phase
-	ExitCode int
-	Error    string
+	Phase    Phase  `json:"phase"`
+	ExitCode int    `json:"exit_code"`
+	Error    string `json:"error,omitempty"`
 	// Started and Ended are when it did, if what runs it knows.
-	Started time.Time
-	Ended   time.Time
+	Started time.Time `json:"started,omitzero"`
+	Ended   time.Time `json:"ended,omitzero"`
 }
 
 // Runner runs jobs.
@@ -81,13 +81,20 @@ func (l *Local) Stop(ctx context.Context, j job.Job) error    { return l.of(j).S
 func (l *Local) Collect(ctx context.Context, j job.Job) error { return l.of(j).Collect(ctx, j) }
 func (l *Local) Remove(ctx context.Context, j job.Job) error  { return l.of(j).Remove(ctx, j) }
 
+// Protocol is this borgy's: it goes up when a leader asks more of its machines.
+const Protocol = 1
+
 // Info is what a machine has.
 type Info struct {
 	// CPU is in thousandths of a CPU, and Mem in bytes.
-	CPU int64
-	Mem int64
-	// NoDocker says why Docker can't run jobs there, if so.
-	NoDocker string
+	CPU int64 `json:"cpu"`
+	Mem int64 `json:"mem"`
+	// Protocol is what the machine's borgy knows of the leader's requests: it refuses what it doesn't know in them.
+	Protocol int `json:"protocol,omitempty"`
+	// Capabilities are what borgy finds by itself.
+	Capabilities []string `json:"capabilities,omitempty"`
+	// Lacks says why it doesn't have others, if there is more to say.
+	Lacks map[string]string `json:"lacks,omitempty"`
 }
 
 // Info finds what the machine has.
@@ -96,9 +103,11 @@ func (l *Local) Info(ctx context.Context) (Info, error) {
 	if err != nil {
 		return Info{}, err
 	}
-	i := Info{CPU: int64(runtime.NumCPU()) * 1000, Mem: mem}
+	i := Info{CPU: int64(runtime.NumCPU()) * 1000, Mem: mem, Protocol: Protocol, Capabilities: []string{runtime.GOOS, runtime.GOARCH}, Lacks: map[string]string{}}
 	if err := l.Docker.Check(ctx); err != nil {
-		i.NoDocker = err.Error()
+		i.Lacks["docker"] = err.Error()
+	} else {
+		i.Capabilities = append(i.Capabilities, "docker")
 	}
 	return i, ctx.Err()
 }

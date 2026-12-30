@@ -36,6 +36,9 @@ func (l *Leader) handler() http.Handler {
 	handle("POST /v1/jobs", func(r *http.Request) (any, error) {
 		return with(r, func(spec job.Spec) (any, error) { return l.submit(r.Context(), spec) })
 	})
+	handle("POST /v1/jobs/everywhere", func(r *http.Request) (any, error) {
+		return with(r, func(spec job.Spec) (any, error) { return l.submitEverywhere(r.Context(), spec) })
+	})
 	handle("GET /v1/jobs", func(r *http.Request) (any, error) {
 		var all bool
 		if err := query(r, "all", &all, strconv.ParseBool); err != nil {
@@ -49,6 +52,22 @@ func (l *Leader) handler() http.Handler {
 		return j, err
 	})
 	mux.HandleFunc("GET /v1/jobs/{id}/logs", l.logs)
+
+	handle("GET /v1/machines", func(*http.Request) (any, error) { return l.listMachines(), nil })
+	handle("POST /v1/machines/invite", func(r *http.Request) (any, error) {
+		return with(r, func(p api.Invite) (any, error) { return l.invite(r.Context(), p) })
+	})
+	handle("POST /v1/machines/approve", func(r *http.Request) (any, error) {
+		return with(r, func(p api.Approve) (any, error) { return l.approve(r.Context(), p) })
+	})
+	handle("POST /v1/machines/{name}/capabilities", func(r *http.Request) (any, error) {
+		return with(r, func(p api.Capabilities) (any, error) { return l.setCapabilities(r.PathValue("name"), p) })
+	})
+	handle("POST /v1/machines/{name}/remove", func(r *http.Request) (any, error) {
+		return with(r, func(p api.Remove) (any, error) {
+			return struct{}{}, l.remove(r.Context(), r.PathValue("name"), p.Force)
+		})
+	})
 	handle("/", func(r *http.Request) (any, error) {
 		return nil, api.Error{Status: http.StatusNotImplemented, Message: fmt.Sprintf("this borgy doesn't know %s %s: if it is of another version, stop it with borgy daemon stop, as jobs go on, and the next command starts another", r.Method, r.URL.Path)}
 	})
@@ -78,7 +97,7 @@ func query[T any](r *http.Request, name string, v *T, parse func(string) (T, err
 	return nil
 }
 
-// logs sends a job's output from its files, which whatever runs the job writes to.
+// logs sends a job's output from its files, which whatever runs the job writes to, or a copy from its machine.
 func (l *Leader) logs(w http.ResponseWriter, r *http.Request) {
 	var p api.Logs
 	size := func(s string) (int64, error) {

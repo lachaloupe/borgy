@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lachaloupe/borgy/internal/job"
+	"github.com/lachaloupe/borgy/internal/runner"
 )
 
 func open(t *testing.T, path string) *Store {
@@ -86,5 +87,35 @@ func TestNewer(t *testing.T) {
 	s.Close()
 	if _, err := Open(path); err == nil {
 		t.Error("opened a newer database")
+	}
+}
+
+func TestMachines(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "db"))
+	ctx := t.Context()
+	a := Machine{Name: "a", Info: runner.Info{CPU: 1, Mem: 2, Capabilities: []string{"linux"}, Lacks: map[string]string{"docker": "no"}}}
+	b := Machine{Name: "b", Key: "k", Capabilities: []string{"tv"}}
+	for _, m := range []Machine{a, {Name: "b", Key: "k"}, b} {
+		if err := s.SaveMachine(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.SaveMachine(ctx, Machine{Name: "b", Key: "other"}); err == nil {
+		t.Error("two machines of the same name")
+	}
+	if got, err := s.Machines(ctx); err != nil || !reflect.DeepEqual(got, []Machine{a, b}) {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	if err := s.RemoveMachine(ctx, "k"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Machines(ctx); err != nil || len(got) != 1 {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	if err := s.SetListen(ctx, ":1"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Listen(ctx); err != nil || got != ":1" {
+		t.Errorf("got %s, %v", got, err)
 	}
 }

@@ -73,7 +73,8 @@ For that, a request says all of what it does in one way only: borgy refuses fiel
 ## Trust
 
 Each machine makes its own key, and its private key never leaves it.
-The leader lets an unknown key only ask to join, until someone compares its fingerprint and approves it.
+The leader lets an unknown key only ask to join, until someone compares its fingerprint and approves it, or it shows the token of an invitation, which works once.
+Machines get borgy itself from their leader too, which keeps a copy of its release for each system: only the leader needs the internet, or someone who copies the files.
 The command to join has the leader's fingerprint, so that a worker takes jobs from that leader only.
 A name that a machine gives itself is never proof of anything.
 

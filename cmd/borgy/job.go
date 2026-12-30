@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -35,7 +36,7 @@ type JobArgs struct {
 	//cli:alias=e
 	Env []string
 
-	// Directory to run the command in: this one by default, or the image's own.
+	// Directory to run the command in: by default, this one, or the image's own, or the home directory for a command that --on, --need or --everywhere may send to another machine.
 	//cli:alias=w
 	Dir string
 
@@ -46,14 +47,29 @@ type JobArgs struct {
 	// Memory it needs, such as 512M or 4G: it waits for it, and with an image can't use more.
 	Mem Size
 
+	// Machine to run it on, by name: it waits for that one.
+	On string
+
+	// Capabilities that its machine must have, such as arm64, docker or tv: borgy machine list shows them.
+	//cli:alias=n
+	Need []string
+
+	// Run it on every machine that could, one job for each: with borgy job submit only.
+	Everywhere bool
+
 	// Labels that say what it is for, NAME=VALUE, such as agent=claude: borgy job list shows them, and finds jobs by them.
 	//cli:alias=l
 	Label []string
 }
 
 func (args JobArgs) spec() (job.Spec, error) {
-	s := job.Spec{Image: args.Image, Command: args.Command, Dir: args.Dir, CPU: int64(args.CPU*1000 + 0.5), Mem: int64(args.Mem)}
-	if s.Image == "" {
+	s := job.Spec{Image: args.Image, Command: args.Command, Dir: args.Dir, CPU: int64(args.CPU*1000 + 0.5), Mem: int64(args.Mem), Machine: args.On, Needs: args.Need}
+	elsewhere := args.On != "" || len(args.Need) > 0 || args.Everywhere
+	switch {
+	case s.Image != "":
+	case elsewhere && s.Dir != "" && !filepath.IsAbs(s.Dir):
+		return s, fmt.Errorf("%s may be another directory on another machine: say it from the root", s.Dir)
+	case !elsewhere:
 		dir, err := filepath.Abs(s.Dir)
 		if err != nil {
 			return s, err
@@ -100,13 +116,16 @@ func submit(ctx context.Context, args JobArgs) (*api.Client, job.Job, error) {
 // RunJobRun runs a job, shows its output, and ends with its exit code.
 // The job goes on if borgy is interrupted.
 func RunJobRun(ctx context.Context, args JobArgs) error {
+	if args.Everywhere {
+		return errors.New("only borgy job submit takes --everywhere")
+	}
 	c, j, err := submit(ctx, args)
 	if err != nil {
 		return err
 	}
 	stderr := cli.Stderr(ctx)
 	if j.State == job.Queued {
-		fmt.Fprintf(stderr, "borgy: job %s waits for other jobs to end\n", j.ID)
+		fmt.Fprintf(stderr, "borgy: job %s waits for a machine: see borgy machine list\n", j.ID)
 	}
 	id := j.ID
 	j, err = follow(ctx, c, id)
@@ -173,8 +192,23 @@ func logs(ctx context.Context, c *api.Client, id string, p *api.Logs) (job.Job, 
 	})
 }
 
-// RunJobSubmit submits a job, and prints its ID.
+// RunJobSubmit submits a job, and prints its ID, or with --everywhere, that of each job and its machine.
 func RunJobSubmit(ctx context.Context, args JobArgs) error {
+	if args.Everywhere {
+		spec, err := args.spec()
+		if err != nil {
+			return err
+		}
+		c, err := connect(ctx)
+		if err != nil {
+			return err
+		}
+		jobs, err := c.SubmitEverywhere(ctx, spec)
+		for _, j := range jobs {
+			fmt.Fprintln(cli.Stdout(ctx), j.ID, j.Spec.Machine)
+		}
+		return err
+	}
 	_, j, err := submit(ctx, args)
 	if err != nil {
 		return err
@@ -204,7 +238,7 @@ func RunJobList(ctx context.Context, args JobListArgs) error {
 		return err
 	}
 	w := tabwriter.NewWriter(cli.Stdout(ctx), 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tSTATE\tEXIT\tTIME\tCPU\tMEM\tLABELS\tIMAGE\tCOMMAND")
+	fmt.Fprintln(w, "ID\tSTATE\tEXIT\tTIME\tCPU\tMEM\tMACHINE\tLABELS\tIMAGE\tCOMMAND")
 	for _, j := range jobs {
 		code, mem, labels, image := "-", "-", "-", "-"
 		if j.State.Ended() && j.State != job.Lost {
@@ -219,7 +253,7 @@ func RunJobList(ctx context.Context, args JobListArgs) error {
 		if j.Spec.Image != "" {
 			image = printable(j.Spec.Image)
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%g\t%s\t%s\t%s\t%s\n", j.ID, j.State, code, duration(j, time.Now()), float64(j.Spec.CPU)/1000, mem, labels, image, commandLine(j.Spec.Command))
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%g\t%s\t%s\t%s\t%s\t%s\n", j.ID, j.State, code, duration(j, time.Now()), float64(j.Spec.CPU)/1000, mem, cmp.Or(j.Machine, j.Spec.Machine, "-"), labels, image, commandLine(j.Spec.Command))
 	}
 	return w.Flush()
 }

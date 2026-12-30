@@ -1,6 +1,7 @@
 # Nothing is installed on this host: Go and the checks run in containers.
 #
 #   make build     build borgy, in bin/
+#   make dist      build the files of a release, in dist/; VERSION=v1.2.3 says which
 #   make generate  regenerate the *.cli.go files (cligen)
 #   make lint      check the commit messages, the shell scripts, the generated files and the Go code
 #   make test      the unit tests, with the race detector
@@ -31,10 +32,15 @@ GO = @mkdir -p $(GO_MOD_CACHE) $(GO_BUILD_CACHE) && docker run --rm $(DOCKER_FLA
 
 COVER := -cover -covermode=atomic -coverpkg=./...
 
-.PHONY: build generate lint test e2e cover go
+.PHONY: build dist generate lint test e2e cover go
 
 build:
 	$(GO) go build -o bin/ ./cmd/...
+
+# VERSION goes through the environment, not a command, as a tag may be anything.
+dist: DOCKER_FLAGS = -e VERSION
+dist:
+	$(GO) ci/dist.sh
 
 generate:
 	$(GO) go generate ./...
@@ -77,16 +83,20 @@ e2e: $(RUNS)
 run/e2e/service.sh: e2e-build
 	@ci/service.sh
 
+# machines.sh needs several.
+run/e2e/machines.sh: e2e-build
+	@e2e/machines.sh
+
 e2e-build:
 	rm -rf cov/e2e && mkdir -p cov/e2e
-	$(GO) go build $(COVER) -o bin/cover/ ./cmd/...
+	$(GO) sh -ec 'go build $(COVER) -o bin/cover/ ./cmd/...; go build $(COVER) -ldflags "-X github.com/lachaloupe/cli.Version=v1.2.3" -o bin/cover/release/ ./cmd/...'
 
 # docker.sh runs jobs in the host's Docker.
 DOCKER_SOCKET ?= /var/run/docker.sock
 run/e2e/docker.sh: E2E_IMAGE = docker:29-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439
 run/e2e/docker.sh: E2E_FLAGS = --group-add $(shell stat -c %g $(DOCKER_SOCKET)) -v $(DOCKER_SOCKET):/var/run/docker.sock --entrypoint ""
 
-$(filter-out run/e2e/service.sh,$(RUNS)): run/%: e2e-build
+$(filter-out run/e2e/service.sh run/e2e/machines.sh,$(RUNS)): run/%: e2e-build
 	@docker run --rm --init --user $(shell id -u):$(shell id -g) -e HOME=/tmp/home $(E2E_FLAGS) \
 		-v $(CURDIR)/bin/cover/borgy:/usr/local/bin/borgy:ro -v $(CURDIR)/e2e:/e2e:ro \
 		-v $(CURDIR)/cov/e2e:/cov -e GOCOVERDIR=/cov \

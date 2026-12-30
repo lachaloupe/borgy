@@ -1,0 +1,79 @@
+# Several machines
+
+borgy runs jobs on other machines once you add them.
+On the machine that has borgy, which is then their leader:
+
+```sh
+borgy machine add
+```
+
+It prints one line to run on the other machine, which only needs `curl`:
+
+```sh
+curl -fsSk --pinnedpubkey 'sha256//…' https://192.168.1.5:2017/install | sh -s TOKEN
+```
+
+It installs borgy from the leader, not from the internet, as a [service](daemon.md), and has the machine join.
+With `sudo sh` instead of `sh`, borgy and its jobs run as root there.
+
+```sh
+borgy machine list
+borgy job run --on pi hostname
+borgy job submit --need arm64 --image alpine:3 uname -m
+borgy job submit --everywhere sh -c 'apt-get update && apt-get --yes upgrade'   # where borgy runs as root
+```
+
+## Where a job runs
+
+- `--on NAME`: on that machine, once it is online and has enough left.
+- `--need NAME`, once or more: on the first machine that has all of these capabilities.
+  borgy finds the system, `linux` or `darwin`, the processor, `amd64` or `arm64`, and `docker`.
+  `borgy machine capabilities pi --add tv` adds others.
+- `--everywhere`, with `borgy job submit`: one job for each machine that could run it.
+  A machine that is offline, or that has yet to be upgraded, runs its own later.
+- Otherwise, an image runs on the first machine that has Docker and enough left, and a command on the leader's machine, in the current directory.
+  A command that may go elsewhere runs in the home directory there, or `--dir`.
+
+borgy copies no files, and an image must exist for the machine's processor: say `--need amd64` if it is only for that one.
+
+## When something is cut off
+
+Jobs go on while their machine is offline, or their leader is, and their output comes once both are back.
+The leader finds a machine offline about 20 seconds after it stops answering.
+A job never moves to another machine, and `borgy job stop` waits for its machine to be back.
+`borgy machine remove --force NAME` gives up on a machine that won't be: its jobs are lost.
+
+## Who may join
+
+The machine connects to the leader, on port 2017, or `--port`: nothing listens before the first `borgy machine add`.
+`--address` is for when machines find the leader by another name or address than borgy guesses.
+
+Each machine makes its own key, and shows it when it connects.
+The line has the leader's, so `curl` and borgy talk to no other machine, whatever the network between them.
+Its token approves one machine, within an hour, and until the leader restarts.
+After that, the same line still installs borgy, but the machine waits for you to compare its key and approve it:
+
+```sh
+borgy machine list
+borgy machine approve SHA256:…
+```
+
+Whoever reaches the port may get borgy itself, and ask to join, but nothing else.
+A leader can run anything on its machines, as the user that borgy runs as there; they can't ask anything of it.
+
+`borgy leave` has a machine work for itself again, and `borgy machine remove` has the leader forget it.
+
+## Other systems than the leader's
+
+A leader gives its own borgy to machines of the same system, and keeps the others of its release for the rest: Linux on `amd64` and `arm64`.
+It downloads them from GitHub, about 20 MB, at the first `borgy machine add`, and then again after an upgrade.
+The machines themselves only ever need the leader.
+
+A leader without the internet still takes machines of its own system.
+For others, or for macOS, which has no release yet, copy the files of its release, such as `borgy-linux-arm64`, into `dist/VERSION` in its directory, such as `~/.local/share/borgy/dist/v1.2.3`.
+`BORGY_RELEASES` is the URL of a mirror, in the environment of `borgy daemon install` or of the command that starts borgy.
+
+## Upgrades
+
+Upgrade the leader first, then run the line of `borgy machine add` again on each machine: it keeps its name, and its jobs go on.
+Until then, new jobs may be refused there, with the reason.

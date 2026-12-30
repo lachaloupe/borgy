@@ -95,6 +95,18 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 							}
 
 							if p := cmd.Args[6]; p.Value != nil {
+								s.On = p.Value.(string)
+							}
+
+							if p := cmd.Args[7]; p.Value != nil {
+								s.Need = p.Value.([]string)
+							}
+
+							if p := cmd.Args[8]; p.Value != nil {
+								s.Everywhere = p.Value.(bool)
+							}
+
+							if p := cmd.Args[9]; p.Value != nil {
 								s.Label = p.Value.([]string)
 							}
 
@@ -130,7 +142,7 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 								Name:    "dir",
 								Type:    "string",
 								Aliases: []string{"w"},
-								Help:    "Directory to run the command in: this one by default, or the image's own.",
+								Help:    "Directory to run the command in: by default, this one, or the image's own, or the home directory for a command that --on, --need or --everywhere may send to another machine.",
 							},
 							{
 								Name: "cpu",
@@ -151,6 +163,22 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 								Help: "Memory it needs, such as 512M or 4G: it waits for it, and with an image can't use more.",
 							},
 							{
+								Name: "on",
+								Type: "string",
+								Help: "Machine to run it on, by name: it waits for that one.",
+							},
+							{
+								Name:    "need",
+								Type:    "[]string",
+								Aliases: []string{"n"},
+								Help:    "Capabilities that its machine must have, such as arm64, docker or tv: borgy machine list shows them.",
+							},
+							{
+								Name: "everywhere",
+								Type: "bool",
+								Help: "Run it on every machine that could, one job for each: with borgy job submit only.",
+							},
+							{
 								Name:    "label",
 								Type:    "[]string",
 								Aliases: []string{"l"},
@@ -161,7 +189,7 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 					{
 						Name: "submit",
 						Path: "/borgy/job/submit",
-						Help: "Submits a job, and prints its ID.",
+						Help: "Submits a job, and prints its ID, or with --everywhere, that of each job and its machine.",
 						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
 							s := JobArgs{}
 
@@ -190,6 +218,18 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 							}
 
 							if p := cmd.Args[6]; p.Value != nil {
+								s.On = p.Value.(string)
+							}
+
+							if p := cmd.Args[7]; p.Value != nil {
+								s.Need = p.Value.([]string)
+							}
+
+							if p := cmd.Args[8]; p.Value != nil {
+								s.Everywhere = p.Value.(bool)
+							}
+
+							if p := cmd.Args[9]; p.Value != nil {
 								s.Label = p.Value.([]string)
 							}
 
@@ -225,7 +265,7 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 								Name:    "dir",
 								Type:    "string",
 								Aliases: []string{"w"},
-								Help:    "Directory to run the command in: this one by default, or the image's own.",
+								Help:    "Directory to run the command in: by default, this one, or the image's own, or the home directory for a command that --on, --need or --everywhere may send to another machine.",
 							},
 							{
 								Name: "cpu",
@@ -244,6 +284,22 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 									return v, err
 								},
 								Help: "Memory it needs, such as 512M or 4G: it waits for it, and with an image can't use more.",
+							},
+							{
+								Name: "on",
+								Type: "string",
+								Help: "Machine to run it on, by name: it waits for that one.",
+							},
+							{
+								Name:    "need",
+								Type:    "[]string",
+								Aliases: []string{"n"},
+								Help:    "Capabilities that its machine must have, such as arm64, docker or tv: borgy machine list shows them.",
+							},
+							{
+								Name: "everywhere",
+								Type: "bool",
+								Help: "Run it on every machine that could, one job for each: with borgy job submit only.",
 							},
 							{
 								Name:    "label",
@@ -359,6 +415,260 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 							},
 						},
 					},
+				},
+			},
+			{
+				Name: "machine",
+				Path: "/borgy/machine",
+				Help: "Adds machines that run jobs, and shows them.",
+				Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+
+					ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/machine")
+					return ctx, nil
+				},
+				Commands: []*cli.Command{
+					{
+						Name: "add",
+						Path: "/borgy/machine/add",
+						Help: "Prints a command to run on another machine, once and within an hour: it installs borgy from here, and has the machine run jobs for this one.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := MachineAddArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.Name = p.Value.(string)
+							}
+
+							if p := cmd.Args[1]; p.Value != nil {
+								s.Address = p.Value.(string)
+							}
+
+							if p := cmd.Args[2]; p.Value != nil {
+								s.Port = p.Value.(int)
+							}
+
+							if err := (RunMachineAdd)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/machine/add")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/machine/add"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name: "name",
+								Type: "string",
+								Help: "Name for the machine: by default, its own.",
+							},
+							{
+								Name: "address",
+								Type: "string",
+								Help: "Where the machine finds this one, HOST or HOST:PORT: by default, its address on the network.",
+							},
+							{
+								Name: "port",
+								Type: "int",
+								Help: "Port to listen on, for all machines: the one it listens on already by default, or 2017.",
+							},
+						},
+					},
+					{
+						Name: "list",
+						Path: "/borgy/machine/list",
+						Help: "Lists the machines, and those that ask to join.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+
+							if err := (RunMachineList)(ctx); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/machine/list")
+							return ctx, nil
+						},
+					},
+					{
+						Name: "approve",
+						Path: "/borgy/machine/approve",
+						Help: "RunMachineApprove has a machine that asks to join run jobs.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := MachineApproveArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.Machine = p.Value.(string)
+							}
+
+							if p := cmd.Args[1]; p.Value != nil {
+								s.Name = p.Value.(string)
+							}
+
+							if err := (RunMachineApprove)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/machine/approve")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/machine/approve"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name:       "machine",
+								Type:       "string",
+								Help:       "Machine that asks to join, by its name, or its key or the start of it: compare the key with what the machine says.",
+								Required:   true,
+								Positional: 1,
+							},
+							{
+								Name: "name",
+								Type: "string",
+								Help: "Another name for it.",
+							},
+						},
+					},
+					{
+						Name: "capabilities",
+						Path: "/borgy/machine/capabilities",
+						Help: "RunMachineCapabilities changes what a machine is known to have, besides what borgy finds by itself.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := MachineCapabilitiesArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.Machine = p.Value.(string)
+							}
+
+							if p := cmd.Args[1]; p.Value != nil {
+								s.Add = p.Value.([]string)
+							}
+
+							if p := cmd.Args[2]; p.Value != nil {
+								s.Remove = p.Value.([]string)
+							}
+
+							if err := (RunMachineCapabilities)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/machine/capabilities")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/machine/capabilities"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name:       "machine",
+								Type:       "string",
+								Required:   true,
+								Positional: 1,
+							},
+							{
+								Name: "add",
+								Type: "[]string",
+								Help: "Capability that the machine has, for jobs that need it, such as tv.",
+							},
+							{
+								Name: "remove",
+								Type: "[]string",
+								Help: "Capability that it doesn't have anymore.",
+							},
+						},
+					},
+					{
+						Name: "remove",
+						Path: "/borgy/machine/remove",
+						Help: "RunMachineRemove has a machine run no more jobs.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := MachineRemoveArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.Machine = p.Value.(string)
+							}
+
+							if p := cmd.Args[1]; p.Value != nil {
+								s.Force = p.Value.(bool)
+							}
+
+							if err := (RunMachineRemove)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/machine/remove")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/machine/remove"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name:       "machine",
+								Type:       "string",
+								Required:   true,
+								Positional: 1,
+							},
+							{
+								Name: "force",
+								Type: "bool",
+								Help: "Remove it even if jobs run there: they are lost.",
+							},
+						},
+					},
+				},
+			},
+			{
+				Name: "join",
+				Path: "/borgy/join",
+				Help: "RunJoin has this machine run jobs for a leader on another, as you, or as root with sudo.\nborgy machine add, on the leader, says how to install borgy and join at once.",
+				Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+					s := JoinArgs{}
+
+					if p := cmd.Args[0]; p.Value != nil {
+						s.Leader = p.Value.(string)
+					}
+
+					if p := cmd.Args[1]; p.Value != nil {
+						s.Key = p.Value.(string)
+					}
+
+					if p := cmd.Args[2]; p.Value != nil {
+						s.Token = p.Value.(string)
+					}
+
+					if err := (RunJoin)(ctx, s); err != nil {
+						return ctx, err
+					}
+
+					ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/join")
+					ctx = context.WithValue(ctx, cli.Args("/borgy/join"), s)
+					return ctx, nil
+				},
+				Args: []*cli.Arg{
+					{
+						Name:       "leader",
+						Type:       "string",
+						Help:       "Leader to work for, HOST or HOST:PORT.",
+						Required:   true,
+						Positional: 1,
+					},
+					{
+						Name:     "key",
+						Type:     "string",
+						Help:     "The leader's key, as borgy machine add there says: no other machine is obeyed.",
+						Required: true,
+					},
+					{
+						Name: "token",
+						Type: "string",
+						Help: "What borgy machine add gave: without one, someone approves this machine on the leader.",
+					},
+				},
+			},
+			{
+				Name: "leave",
+				Path: "/borgy/leave",
+				Help: "RunLeave has this machine work for itself again: jobs that run on it go on, but its leader hears no more of them.",
+				Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+
+					if err := (RunLeave)(ctx); err != nil {
+						return ctx, err
+					}
+
+					ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/leave")
+					return ctx, nil
 				},
 			},
 			{

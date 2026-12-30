@@ -1,0 +1,148 @@
+#!/bin/sh
+# Checks a cluster of several machines, each a container: it runs on this machine, from the repository.
+#
+#   leader  has borgy, and nothing else does
+#   server  runs systemd, and curl
+#   pi      has curl, and passes for a machine of another processor
+#   mirror  has a release of borgy, as GitHub would
+. e2e/lib.sh
+image=borgy-e2e-systemd
+net=borgy-e2e-$$
+docker build --quiet --tag $image e2e/systemd >/dev/null || exit 1
+docker network create "$net" >/dev/null || exit 1
+trap 'docker rm --force "$net-leader" "$net-server" "$net-pi" "$net-mirror" >/dev/null 2>&1; docker network rm "$net" >/dev/null
+	docker run --rm -v "$PWD/cov/e2e:/cov" $image find /cov -name "cov*" -exec chown --reference=/cov {} +' EXIT
+
+# machine NAME ARG... starts one.
+machine() {
+	name=$1
+	shift
+	docker run --detach --init=false --name "$net-$name" --hostname "$name" --network "$net" --network-alias "$name" \
+		--security-opt writable-cgroups=true --cgroupns private --tmpfs /run --tmpfs /run/lock --tmpfs /tmp \
+		-v "$PWD/cov/e2e:/cov" -e GOCOVERDIR=/cov "$@" >/dev/null || exit 1
+}
+# The other processor's borgy is this one's, for pi to run it.
+case $(docker run --rm $image uname -m) in
+x86_64) other=arm64 otherwise=aarch64 ;;
+*) other=amd64 otherwise=x86_64 ;;
+esac
+machine mirror --init=true -v "$PWD/bin/cover/release/borgy:/borgy:ro" $image sh -ec '
+	mkdir -p /www/v1.2.3
+	cd /www/v1.2.3
+	for p in linux-amd64 linux-arm64; do cp /borgy borgy-$p; done
+	sha256sum borgy-* >SHA256SUMS
+	exec busybox httpd -f -p 80 -h /www'
+machine leader --init=true -v "$PWD/bin/cover/release/borgy:/usr/local/bin/borgy:ro" -e BORGY_RELEASES=http://mirror $image sleep infinity
+machine server $image
+machine pi --init=true $image sleep infinity
+
+leader="docker exec $net-leader"
+server="docker exec $net-server"
+pi="docker exec $net-pi"
+# listed GREP... looks for a line in borgy machine list.
+# shellcheck disable=SC2329 # ok and until_ok call it
+listed() { $leader borgy machine list | tr -s ' ' | grep "$@"; }
+# shellcheck disable=SC2086 # the commands are several words
+main() {
+	until_ok sh -c "$server systemctl is-system-running | grep -E 'running|degraded'"
+
+	# One machine has no port open, until it invites another.
+	has hello 'a job on the leader' $leader borgy job run echo hello
+	refused 'Could not connect' 'no port is open' $server curl -sSk https://leader:2017/install
+	refused 'there is no machine' 'a job for a machine that is not there' $leader borgy job run --on server hostname
+
+	# One line installs borgy from the leader, as a service, and has the machine join.
+	invite=$($leader borgy machine add --address leader 2>/dev/null)
+	wrong=$(echo "$invite" | sed "s|sha256//....|sha256//AAAA|")
+	refused 'does not match' 'another key than the leader has' $server sh -c "set -o pipefail; $wrong"
+	refused '' 'nothing is installed then' $server which borgy
+	has 'works for leader:2017, as server' 'the one line' $server sh -c "$invite"
+	has active 'it is a service' $server systemctl is-active borgy
+	until_ok listed '^server online'
+	has 'as: server' 'its status' $server borgy daemon status
+	refused 'this machine works for leader:2017' 'its own commands' $server borgy job list
+	ok 'the same borgy' [ "$($leader sha256sum </dev/null /usr/local/bin/borgy)" = "$($server sha256sum </dev/null /usr/local/bin/borgy)" ]
+
+	# The leader got borgy for others from its release meanwhile, and doesn't need the release anymore.
+	builds=/root/.local/share/borgy/dist/v1.2.3
+	until_ok $leader test -e $builds/borgy-linux-$other
+	docker rm --force "$net-mirror" >/dev/null
+	$pi sh -c "printf '#!/bin/sh\necho %s\n' $otherwise >/usr/local/bin/arch; printf '#!/bin/sh\n[ \"\$1\" = -m ] && exec arch\nexec /usr/bin/uname \"\$@\"\n' >/usr/local/bin/uname; chmod 755 /usr/local/bin/arch /usr/local/bin/uname"
+	refused 'put borgy-darwin-arm64 in dist/v1.2.3' 'a system without a release' $server curl -sSk --fail-with-body https://leader:2017/borgy/darwin-arm64
+	$leader mv $builds/borgy-linux-$other $builds/kept
+	refused "put borgy-linux-$other in dist/v1.2.3" 'the one line says what is missing' $pi sh -c "$invite"
+	refused '' 'nothing is installed then' $pi which borgy
+	$leader mv $builds/kept $builds/borgy-linux-$other
+
+	# The invitation works once: then someone approves the machine.
+	has 'borgy machine approve SHA256:' 'the same line again' $pi sh -c "$invite"
+	has "won't start with the machine" 'a machine without systemd' $pi borgy join leader --key "$($pi grep -o 'SHA256:[^\"]*' /root/.local/share/borgy/worker.json)"
+	ok 'it waits' listed '^pi pending'
+	has 'pi joins' 'approve it' $leader borgy machine approve pi
+	until_ok listed '^pi online'
+
+	# The line again is how to upgrade a machine.
+	id=$($leader borgy job submit --on server sh -c 'sleep 4; echo survived')
+	until_ok sh -c "$leader borgy job list | grep '$id *running'"
+	has 'works for leader:2017, as server' 'the line again, on a machine that joined' $server sh -c "$invite"
+	has survived 'its jobs go on' $leader borgy job logs --follow "$id"
+
+	# Where jobs run.
+	has leader 'a command runs on the leader' $leader borgy job run hostname
+	has server 'or where it says' $leader borgy job run --on server hostname
+	has /root 'in the home directory there' $leader borgy job run --on server pwd
+	has 'pi tv' 'capabilities' sh -c "$leader borgy machine capabilities pi --add tv | sed 's/^/pi /; s/pi .*tv/pi tv/'"
+	has pi 'a command for a capability' $leader borgy job run --need tv --need linux hostname
+	refused 'it needs nonsense' 'a capability that nobody has' $leader borgy job run --need nonsense hostname
+	refused 'from the root' 'a relative directory elsewhere' $leader borgy job run --on pi --dir x pwd
+	$leader borgy job run --on server sh -c 'echo out; echo err >&2; exit 7' >/tmp/borgy-e2e-out 2>/tmp/borgy-e2e-err
+	ok 'its exit code' [ $? -eq 7 ]
+	ok 'its output' [ "$(cat /tmp/borgy-e2e-out /tmp/borgy-e2e-err)" = "$(printf 'out\nerr')" ]
+	rm -f /tmp/borgy-e2e-out /tmp/borgy-e2e-err
+	ok 'as many bytes as it writes' [ "$($leader borgy job run --on server head -c 20000000 /dev/zero | wc -c)" -eq 20000000 ]
+	refused 'not found' 'a command that is not there' $leader borgy job run --on pi nonsense
+	ok 'nothing is left there' [ -z "$($server ls /root/.local/share/borgy/jobs)" ]
+	jobs=$($leader borgy job submit --everywhere hostname)
+	ok 'everywhere' [ "$(echo "$jobs" | cut -d' ' -f2 | tr '\n' ' ')" = 'leader server pi ' ]
+	echo "$jobs" | while read -r id name; do has "$name" "  on $name" $leader borgy job logs --follow "$id"; done
+
+	# A job goes on while its machine is cut off, while borgy restarts there, and while its leader does.
+	id=$($leader borgy job submit --on server sh -c 'i=0; while [ $i -lt 120 ]; do echo $i; i=$((i + 1)); sleep 0.1; done; exit 3')
+	until_ok sh -c "$leader borgy job logs $id | grep '^5$'"
+	$server systemctl kill --signal KILL --kill-whom main borgy
+	until_ok sh -c "$leader borgy job logs $id | grep '^20$'"
+	$leader borgy daemon stop
+	until_ok sh -c "$leader borgy job logs $id | grep '^40$'"
+	until_ok listed '^server online'
+	docker network disconnect "$net" "$net-server"
+	stops=$($leader borgy job submit --on pi sleep 1000)
+	until_ok sh -c "$leader borgy job list | grep '$stops *running'"
+	has "$stops stopped" 'stop a job on another machine' $leader borgy job stop "$stops"
+	# Nothing says that the connection is dead, but the lack of an answer.
+	until_ok listed '^server offline'
+	docker network connect --alias server "$net" "$net-server"
+	ok 'all of its output, once' [ "$($leader timeout 60 borgy job logs --follow "$id")" = "$(seq 0 119)" ]
+	has "$id failed 3" 'and its exit code' sh -c "$leader borgy job list --all | tr -s ' '"
+
+	# A job waits for a machine that is offline.
+	$pi borgy daemon stop
+	until_ok listed '^pi offline'
+	id=$($leader borgy job submit --on pi echo back)
+	has "$id queued" 'a job waits for its machine' sh -c "$leader borgy job list | tr -s ' '"
+	refused 'this machine works for' 'a command there starts borgy again' $pi borgy job list
+	has back 'then it runs' $leader timeout 30 borgy job logs --follow "$id"
+
+	# Machines leave.
+	has 'works for itself' 'leave' $pi borgy leave
+	has pi 'it has jobs of its own again' $pi borgy job run hostname
+	id=$($leader borgy job submit --on server sleep 1000)
+	until_ok sh -c "$leader borgy job list | grep '$id *running'"
+	refused --force 'remove a machine that runs a job' $leader borgy machine remove server
+	ok 'by force' $leader borgy machine remove --force server
+	until_ok sh -c "$leader borgy job list --all | grep '$id *lost'"
+	ok 'remove the other' $leader borgy machine remove pi
+	until_ok listed '^server pending'
+}
+main
+[ "$fails" -eq 0 ] || $leader tail -30 /root/.local/share/borgy/daemon.log
+finish

@@ -5,6 +5,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # By release.yml.
+  workflow_call:
 
 permissions:
   contents: read
@@ -20,7 +22,7 @@ jobs:
           persist-credentials: false
       - run: make -j4 lint
 
-  # On each processor that borgy is for.
+  # On each processor that there is a release for.
   test:
     strategy:
       fail-fast: false

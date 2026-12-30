@@ -5,6 +5,15 @@
 //	POST /v1/jobs/{id}/stop   for the job.Job, once it ended
 //	GET  /v1/jobs/{id}        for the job.Job
 //	GET  /v1/jobs/{id}/logs   ?follow=true&stdout=0&stderr=0, for some Output, one per line
+//	POST /v1/jobs/everywhere  a job.Spec, for a job.Job on each machine that could run it
+//
+//	GET  /v1/machines                      for some Machine
+//	POST /v1/machines/invite               an Invite, for an Invited
+//	POST /v1/machines/approve              an Approve, for the Machine
+//	POST /v1/machines/{name}/capabilities  a Capabilities, for the Machine
+//	POST /v1/machines/{name}/remove        a Remove
+//
+// A machine that works for a leader only answers GET /v1/worker, for a Worker.
 //
 // The start of a job's ID is enough, if no other has the same.
 // An answer other than 200 is an Error.
@@ -21,6 +30,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/lachaloupe/borgy/internal/job"
 	"github.com/lachaloupe/borgy/internal/runner"
@@ -42,11 +52,90 @@ type Logs struct {
 	Stdout, Stderr int64
 }
 
-// Output is some of a job's output, or what comes last: the job, or why there is no more.
+// Output is some of a job's output, or what comes last: the job, only that it is the end, or why there is no more.
 type Output struct {
 	runner.Piece
 	Job   *job.Job `json:"job,omitempty"`
+	End   bool     `json:"end,omitempty"`
 	Error string   `json:"error,omitempty"`
+}
+
+// Machine is a machine that runs jobs, or asks to.
+type Machine struct {
+	Name string `json:"name"`
+	// Key is its key's fingerprint, or empty for the leader's own machine.
+	Key   string       `json:"key,omitempty"`
+	State MachineState `json:"state"`
+	// Address is where it connects from.
+	Address string `json:"address,omitempty"`
+	// FreeCPU and FreeMem are what its jobs leave.
+	CPU     int64 `json:"cpu"`
+	FreeCPU int64 `json:"free_cpu"`
+	Mem     int64 `json:"mem"`
+	FreeMem int64 `json:"free_mem"`
+	// Capabilities are those that borgy finds, and those that people add.
+	Capabilities []string `json:"capabilities"`
+}
+
+// MachineState is where a machine is at.
+type MachineState string
+
+const (
+	Online  MachineState = "online"
+	Offline MachineState = "offline"
+	// Pending is for a machine that nobody approved.
+	Pending MachineState = "pending"
+)
+
+// Invite asks for a command that has a machine join.
+type Invite struct {
+	// Name is the machine's, or empty for its own.
+	Name string `json:"name,omitempty"`
+	// Address is where the machine finds the leader: by default, that of the leader's network.
+	Address string `json:"address,omitempty"`
+	// Port is where the leader listens: by default, where it did, or 2017.
+	Port int `json:"port,omitempty"`
+}
+
+// Invited has the command, which works once.
+type Invited struct {
+	Command string `json:"command"`
+	// Address, Key and Token are what the command joins with.
+	Address string    `json:"address"`
+	Key     string    `json:"key"`
+	Token   string    `json:"token"`
+	Expires time.Time `json:"expires"`
+}
+
+// Approve approves a machine that asks to join.
+type Approve struct {
+	// Machine is its name, or the start of its key.
+	Machine string `json:"machine"`
+	// Name is another name for it.
+	Name string `json:"name,omitempty"`
+}
+
+// Capabilities changes those that people gave to a machine.
+type Capabilities struct {
+	Add    []string `json:"add,omitempty"`
+	Remove []string `json:"remove,omitempty"`
+}
+
+// Remove removes a machine.
+type Remove struct {
+	// Force has its jobs be lost, if it has some.
+	Force bool `json:"force,omitempty"`
+}
+
+// Worker is how a machine that works for a leader is doing.
+type Worker struct {
+	Leader string `json:"leader"`
+	// Key is the machine's, and Name what the leader calls it.
+	Key  string `json:"key"`
+	Name string `json:"name,omitempty"`
+	// State is Online, Pending, or Offline, and Error why.
+	State MachineState `json:"state"`
+	Error string       `json:"error,omitempty"`
 }
 
 // Client asks a leader.
@@ -60,9 +149,47 @@ func NewClient(dial func(context.Context) (net.Conn, error)) *Client {
 	}}}
 }
 
+// NewClientOn returns a client that uses t.
+func NewClientOn(t http.RoundTripper) *Client { return &Client{http.Client{Transport: t}} }
+
 // Submit submits a job.
 func (c *Client) Submit(ctx context.Context, spec job.Spec) (j job.Job, err error) {
 	return j, c.Call(ctx, "POST", "/v1/jobs", spec, &j)
+}
+
+// SubmitEverywhere submits a job for each machine that could run it.
+func (c *Client) SubmitEverywhere(ctx context.Context, spec job.Spec) (jobs []job.Job, err error) {
+	return jobs, c.Call(ctx, "POST", "/v1/jobs/everywhere", spec, &jobs)
+}
+
+// Machines returns the machines, the leader's first and those that wait for approval last.
+func (c *Client) Machines(ctx context.Context) (machines []Machine, err error) {
+	return machines, c.Call(ctx, "GET", "/v1/machines", nil, &machines)
+}
+
+// Invite returns a command that has a machine join.
+func (c *Client) Invite(ctx context.Context, p Invite) (i Invited, err error) {
+	return i, c.Call(ctx, "POST", "/v1/machines/invite", p, &i)
+}
+
+// Approve approves a machine.
+func (c *Client) Approve(ctx context.Context, p Approve) (m Machine, err error) {
+	return m, c.Call(ctx, "POST", "/v1/machines/approve", p, &m)
+}
+
+// SetCapabilities changes a machine's capabilities.
+func (c *Client) SetCapabilities(ctx context.Context, name string, p Capabilities) (m Machine, err error) {
+	return m, c.Call(ctx, "POST", "/v1/machines/"+url.PathEscape(name)+"/capabilities", p, &m)
+}
+
+// RemoveMachine removes a machine.
+func (c *Client) RemoveMachine(ctx context.Context, name string, p Remove) error {
+	return c.Call(ctx, "POST", "/v1/machines/"+url.PathEscape(name)+"/remove", p, nil)
+}
+
+// Worker says how a machine that works for a leader is doing.
+func (c *Client) Worker(ctx context.Context) (w Worker, err error) {
+	return w, c.Call(ctx, "GET", "/v1/worker", nil, &w)
 }
 
 // List returns the jobs that haven't ended, or all of them, that have the labels (see job.Spec's Has), the oldest first.
@@ -123,7 +250,7 @@ func (c *Client) Stream(ctx context.Context, method, path string, params any, ou
 		switch {
 		case o.Error != "":
 			return last, Error{http.StatusOK, o.Error}
-		case o.Job != nil:
+		case o.Job != nil || o.End:
 			return o, nil
 		}
 		if err := output(o); err != nil {

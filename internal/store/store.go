@@ -11,13 +11,15 @@ import (
 	"time"
 
 	"github.com/lachaloupe/borgy/internal/job"
+	"github.com/lachaloupe/borgy/internal/runner"
 	_ "github.com/ncruces/go-sqlite3/driver" // the driver sqlite3
 )
 
 // migrations are what makes each version of the database from the one before: a release's never change.
 var migrations = []string{`
 CREATE TABLE cluster (
-	id TEXT NOT NULL
+	id TEXT NOT NULL,
+	listen TEXT NOT NULL DEFAULT ''
 );
 INSERT INTO cluster (id) VALUES (lower(hex(randomblob(8))));
 CREATE TABLE jobs (
@@ -27,6 +29,7 @@ CREATE TABLE jobs (
 	owner TEXT NOT NULL,
 	spec TEXT NOT NULL,
 	state TEXT NOT NULL,
+	machine TEXT NOT NULL,
 	stop INTEGER NOT NULL,
 	exit_code INTEGER NOT NULL,
 	error TEXT NOT NULL,
@@ -37,6 +40,13 @@ CREATE TABLE jobs (
 );
 CREATE INDEX jobs_active ON jobs (seq) WHERE state IN ('queued', 'starting', 'running');
 CREATE INDEX jobs_remains ON jobs (seq) WHERE remains;
+CREATE TABLE machines (
+	seq INTEGER PRIMARY KEY AUTOINCREMENT,
+	name TEXT NOT NULL UNIQUE,
+	key TEXT NOT NULL UNIQUE,
+	capabilities TEXT NOT NULL,
+	info TEXT NOT NULL
+);
 `}
 
 var (
@@ -108,21 +118,21 @@ func (s *Store) Add(ctx context.Context, j job.Job) error {
 		return err
 	}
 	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO jobs (id, account, owner, spec, state, stop, exit_code, error, created, started, ended)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		j.ID, j.Account, j.Owner, string(spec), string(j.State), j.Stop, j.ExitCode, j.Error, millis(j.Created), millis(j.Started), millis(j.Ended))
+		INSERT INTO jobs (id, account, owner, spec, state, machine, stop, exit_code, error, created, started, ended)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		j.ID, j.Account, j.Owner, string(spec), string(j.State), j.Machine, j.Stop, j.ExitCode, j.Error, millis(j.Created), millis(j.Started), millis(j.Ended))
 	return err
 }
 
 // Update writes what became of a job.
 func (s *Store) Update(ctx context.Context, j job.Job) error {
 	_, err := s.db.ExecContext(ctx, `
-		UPDATE jobs SET state = ?, stop = ?, exit_code = ?, error = ?, started = ?, ended = ?, remains = ? WHERE id = ?`,
-		string(j.State), j.Stop, j.ExitCode, j.Error, millis(j.Started), millis(j.Ended), j.Remains, j.ID)
+		UPDATE jobs SET state = ?, machine = ?, stop = ?, exit_code = ?, error = ?, started = ?, ended = ?, remains = ? WHERE id = ?`,
+		string(j.State), j.Machine, j.Stop, j.ExitCode, j.Error, millis(j.Started), millis(j.Ended), j.Remains, j.ID)
 	return err
 }
 
-const columns = "SELECT id, account, owner, spec, state, stop, exit_code, error, created, started, ended, remains FROM jobs "
+const columns = "SELECT id, account, owner, spec, state, machine, stop, exit_code, error, created, started, ended, remains FROM jobs "
 
 // Get returns the job whose ID starts with id, if only one's does.
 func (s *Store) Get(ctx context.Context, id string) (job.Job, error) {
@@ -146,7 +156,7 @@ func (s *Store) Active(ctx context.Context) ([]job.Job, error) {
 	return s.query(ctx, columns+"WHERE state IN ('queued', 'starting', 'running') ORDER BY seq")
 }
 
-// Remaining returns the jobs that ended, and that something may be left of.
+// Remaining returns the jobs that ended, and that their machines may have some of.
 func (s *Store) Remaining(ctx context.Context) ([]job.Job, error) {
 	return s.query(ctx, columns+"WHERE remains ORDER BY seq")
 }
@@ -167,7 +177,7 @@ func (s *Store) query(ctx context.Context, query string, args ...any) ([]job.Job
 		var j job.Job
 		var spec, state string
 		var created, started, ended int64
-		if err := rows.Scan(&j.ID, &j.Account, &j.Owner, &spec, &state, &j.Stop, &j.ExitCode, &j.Error, &created, &started, &ended, &j.Remains); err != nil {
+		if err := rows.Scan(&j.ID, &j.Account, &j.Owner, &spec, &state, &j.Machine, &j.Stop, &j.ExitCode, &j.Error, &created, &started, &ended, &j.Remains); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(spec), &j.Spec); err != nil {
@@ -178,6 +188,73 @@ func (s *Store) query(ctx context.Context, query string, args ...any) ([]job.Job
 		jobs = append(jobs, j)
 	}
 	return jobs, rows.Err()
+}
+
+// Machine is a machine that the leader knows.
+type Machine struct {
+	Name string
+	// Key is its key's fingerprint, or empty for the leader's own machine.
+	Key string
+	// Capabilities are those that people added.
+	Capabilities []string
+	// Info is what it had when it last said.
+	Info runner.Info
+}
+
+// Machines returns the machines, the oldest first.
+func (s *Store) Machines(ctx context.Context) ([]Machine, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT name, key, capabilities, info FROM machines ORDER BY seq")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var machines []Machine
+	for rows.Next() {
+		var m Machine
+		var capabilities, info string
+		if err := rows.Scan(&m.Name, &m.Key, &capabilities, &info); err != nil {
+			return nil, err
+		}
+		if err := errors.Join(json.Unmarshal([]byte(capabilities), &m.Capabilities), json.Unmarshal([]byte(info), &m.Info)); err != nil {
+			return nil, fmt.Errorf("machine %s: %w", m.Name, err)
+		}
+		machines = append(machines, m)
+	}
+	return machines, rows.Err()
+}
+
+// SaveMachine adds a machine, or changes the one that has its key.
+func (s *Store) SaveMachine(ctx context.Context, m Machine) error {
+	capabilities, err := json.Marshal(m.Capabilities)
+	if err != nil {
+		return err
+	}
+	info, err := json.Marshal(m.Info)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `
+		INSERT INTO machines (name, key, capabilities, info) VALUES (?, ?, ?, ?)
+		ON CONFLICT (key) DO UPDATE SET capabilities = excluded.capabilities, info = excluded.info`,
+		m.Name, m.Key, string(capabilities), string(info))
+	return err
+}
+
+// RemoveMachine removes a machine.
+func (s *Store) RemoveMachine(ctx context.Context, key string) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM machines WHERE key = ?", key)
+	return err
+}
+
+// Listen returns the address that the leader listens on for machines, or nothing if it doesn't.
+func (s *Store) Listen(ctx context.Context) (address string, err error) {
+	return address, s.db.QueryRowContext(ctx, "SELECT listen FROM cluster").Scan(&address)
+}
+
+// SetListen has the leader listen on another address.
+func (s *Store) SetListen(ctx context.Context, address string) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE cluster SET listen = ?", address)
+	return err
 }
 
 // millis and date keep the zero time as 0.

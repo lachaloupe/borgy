@@ -28,6 +28,11 @@ type Spec struct {
 	CPU int64 `json:"cpu"`
 	// Mem is in bytes, or 0 if the job doesn't say.
 	Mem int64 `json:"mem,omitempty"`
+	// Needs are capabilities that its machine must have.
+	Needs []string `json:"needs,omitempty"`
+	// Machine is the only one that may run it, by name.
+	// A command that names none, and needs none in particular, runs on the leader's: it may only make sense there.
+	Machine string `json:"machine,omitempty"`
 	// Labels say what the job is for, such as the agent and the session that submit it: they mean nothing to borgy, and prove nothing.
 	Labels map[string]string `json:"labels,omitempty"`
 }
@@ -67,12 +72,22 @@ func (s *Spec) Check() error {
 			return fmt.Errorf("the variable %s has several lines, which a job with an image can't have", name)
 		}
 	}
+	for _, name := range append([]string{s.Machine}, s.Needs...) {
+		if name != "" && !ValidName(name) {
+			return fmt.Errorf("%q isn't the name of a machine or of a capability", name)
+		}
+	}
 	for name, value := range s.Labels {
 		if name == "" || strings.ContainsAny(name, "=, ") || strings.ContainsFunc(name+value, unicode.IsControl) {
 			return fmt.Errorf("%q isn't a label", name+"="+value)
 		}
 	}
 	return nil
+}
+
+// ValidName says if name may be a machine's or a capability's: lowercase letters, digits, dots, dashes and underscores.
+func ValidName(name string) bool {
+	return len(name) <= 63 && name != "" && strings.Trim(name[:1], "._-") != "" && strings.Trim(name, "abcdefghijklmnopqrstuvwxyz0123456789._-") == ""
 }
 
 // Has says if the job has all of the labels, each NAME=VALUE, or NAME for any value.
@@ -113,6 +128,8 @@ type Job struct {
 	Owner   string `json:"owner"`
 	Spec    Spec   `json:"spec"`
 	State   State  `json:"state"`
+	// Machine is where it runs, or ran, once that is decided.
+	Machine string `json:"machine,omitempty"`
 	// Stop says that someone asked to stop it.
 	Stop bool `json:"stop,omitempty"`
 	// ExitCode is the command's, or 128 and the number of the signal that ended it.
@@ -122,7 +139,7 @@ type Job struct {
 	Created time.Time `json:"created,omitzero"`
 	Started time.Time `json:"started,omitzero"`
 	Ended   time.Time `json:"ended,omitzero"`
-	// Remains says that some of it may be left, such as its container, though it ended.
+	// Remains says that its machine may have some of it left, such as its container, though it ended.
 	Remains bool `json:"-"`
 }
 
