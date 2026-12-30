@@ -342,6 +342,76 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 				},
 				Commands: []*cli.Command{
 					{
+						Name: "install",
+						Path: "/borgy/daemon/install",
+						Help: "RunDaemonInstall has the machine start borgy, and keep it running: as you, or as root with sudo, and its jobs too.\nAgain, it is how to have it get other variables, such as PATH, from this shell.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+
+							if err := (RunDaemonInstall)(ctx); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/daemon/install")
+							return ctx, nil
+						},
+					},
+					{
+						Name: "uninstall",
+						Path: "/borgy/daemon/uninstall",
+						Help: "Stops borgy, and has the machine not start it anymore: its jobs go on, and its directory stays.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+
+							if err := (RunDaemonUninstall)(ctx); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/daemon/uninstall")
+							return ctx, nil
+						},
+					},
+					{
+						Name: "status",
+						Path: "/borgy/daemon/status",
+						Help: "Says whether borgy runs, and fails if it doesn't.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+
+							if err := (RunDaemonStatus)(ctx); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/daemon/status")
+							return ctx, nil
+						},
+					},
+					{
+						Name: "logs",
+						Path: "/borgy/daemon/logs",
+						Help: "Shows what borgy logged.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := DaemonLogsArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.Follow = p.Value.(bool)
+							}
+
+							if err := (RunDaemonLogs)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/daemon/logs")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/daemon/logs"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name:    "follow",
+								Type:    "bool",
+								Aliases: []string{"f"},
+								Help:    "Show what comes too, until interrupted.",
+							},
+						},
+					},
+					{
 						Name: "run",
 						Path: "/borgy/daemon/run",
 						Help: "Runs borgy in the foreground, until it is interrupted: the jobs go on without it.",
@@ -366,6 +436,20 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 							}
 
 							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/daemon/stop")
+							return ctx, nil
+						},
+					},
+					{
+						Name: "restart",
+						Path: "/borgy/daemon/restart",
+						Help: "RunDaemonRestart has borgy start again, such as after an upgrade: the jobs go on, and so does what runs it, such as a service, which sees the same process.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+
+							if err := (RunDaemonRestart)(ctx); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/daemon/restart")
 							return ctx, nil
 						},
 					},

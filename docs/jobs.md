@@ -53,7 +53,7 @@ Who can write to the socket can run anything as you do: share it only through so
 
 Jobs don't need it to go on: `borgy daemon stop` stops it, such as to upgrade borgy, and the next command starts another, which finds the jobs again.
 `borgy job run` and `borgy job logs --follow` go on too, and show the output once.
-After the machine restarts, it takes a command to start the leader, and with it the jobs that waited.
+After the machine restarts, it takes a command to start the leader, and with it the jobs that waited, unless it is a [service](daemon.md).
 
 All it keeps is in `~/.local/share/borgy`, or `--home` or `BORGY_HOME`, which only you can read: the jobs, with their variables, their output and the leader's log.
 Nothing there is ever removed yet.

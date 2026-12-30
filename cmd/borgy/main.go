@@ -37,8 +37,13 @@ var CLI = cli.Command{
 			{Name: "stop", Handler: RunJobStop},
 		}},
 		{Name: "daemon", Help: "Runs borgy in the background, which the other commands start if it doesn't run.", Commands: []*cli.Command{
+			{Name: "install", Handler: RunDaemonInstall},
+			{Name: "uninstall", Handler: RunDaemonUninstall},
+			{Name: "status", Handler: RunDaemonStatus},
+			{Name: "logs", Handler: RunDaemonLogs},
 			{Name: "run", Handler: RunDaemonRun},
 			{Name: "stop", Handler: RunDaemonStop},
+			{Name: "restart", Handler: RunDaemonRestart},
 		}},
 		{Name: "version", Handler: RunVersion},
 	},
