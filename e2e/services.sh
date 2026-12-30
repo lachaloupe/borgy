@@ -58,6 +58,20 @@ refused 'in use' 'a port that is taken' borgy service run other --publish 8080:9
 refused 'no service other' 'it was not made' borgy service logs other
 refused 'services of its own' 'join a cluster' sh -c 'borgy service stop web && borgy service run idle -- sleep 1000 && borgy service stop idle && borgy join localhost --key SHA256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 
+# Only the end of its output stays, and all that is new comes.
+# shellcheck disable=SC2016 # the service's shell expands it
+writes='i=0; while [ $i -lt 6 ]; do yes "line $i 0123456789 0123456789 0123456789 0123456789" | head -c 15000000; echo; i=$((i + 1)); sleep 1; done; echo the end; exec sleep 1000'
+has 'talk ' 'one that writes a lot' borgy service run talk -- sh -c "$writes"
+until_ok sh -c "borgy service logs talk 2>/dev/null | tail -1 | grep 'the end'"
+sleep 5
+borgy service logs talk >/tmp/out 2>/tmp/err
+has 'of older output is gone' 'it says so' cat /tmp/err
+ok 'from the beginning of a line' sh -c 'head -1 /tmp/out | grep "^line . 0123456789 0123456789 0123456789 0123456789$"'
+ok 'enough of it' [ "$(wc -c </tmp/out)" -ge 33000000 ]
+dir=$HOME/.local/share/borgy/jobs/$(borgy service list | grep '^talk ' | tr -s ' ' | cut -d' ' -f4)
+ok 'it takes no more room' [ "$(du -k "$dir/stdout" | cut -f1)" -lt 45000 ]
+borgy service remove talk
+
 has 'web ' 'one that takes time to end' borgy service run web -- sh -c 'trap "sleep 3; echo last words; exit" TERM; echo ready; while :; do sleep 0.1; done'
 borgy service logs --follow web >/tmp/logs 2>&1 &
 logs=$!

@@ -111,8 +111,13 @@ func (d *Docker) create(ctx context.Context, j job.Job) error {
 		"--label", "borgy.cluster=" + d.Cluster, "--label", "borgy.job=" + j.ID,
 		"--cpus", strconv.FormatFloat(float64(j.Spec.CPU)/1000, 'f', 3, 64),
 		"--env-file", env,
+		"--log-driver", "json-file",
+	}
+	if j.Service != "" {
+		args = append(args, "--log-opt", "max-size=20m", "--log-opt", "max-file=3")
+	} else {
 		// All of the output, as output skips what it had already.
-		"--log-driver", "json-file", "--log-opt", "max-size=1000t",
+		args = append(args, "--log-opt", "max-size=1000t")
 	}
 	if j.Spec.Mem > 0 {
 		args = append(args, "--memory", strconv.FormatInt(j.Spec.Mem, 10))
@@ -207,6 +212,9 @@ func (d *Docker) Collect(ctx context.Context, j job.Job) error {
 
 // output appends the container's output to the job's files: Docker gives all of it, so it skips as much as they have.
 func (d *Docker) output(ctx context.Context, j job.Job, follow bool) error {
+	if j.Service != "" {
+		return d.serviceOutput(ctx, j, follow)
+	}
 	files, err := d.Dirs.Append(j)
 	if err != nil {
 		return err

@@ -30,6 +30,8 @@ type shimJob struct {
 	Command []string `json:"command"`
 	Env     []string `json:"env"`
 	Dir     string   `json:"dir"`
+	// Keep is how much of its output to keep, or 0 for all.
+	Keep int64 `json:"keep,omitempty"`
 }
 
 type shimResult struct {
@@ -78,7 +80,7 @@ func shim(args []string, ready *os.File) error {
 	}
 	var outputs [2]*pipe
 	for i, name := range []string{Stdout, Stderr} {
-		if outputs[i], err = newPipe(filepath.Join(dir, name)); err != nil {
+		if outputs[i], err = newPipe(filepath.Join(dir, name), j.Keep); err != nil {
 			return err
 		}
 	}
@@ -161,8 +163,8 @@ type pipe struct {
 	lost error
 }
 
-func newPipe(path string) (*pipe, error) {
-	file, err := appendTo(path)
+func newPipe(path string, keep int64) (*pipe, error) {
+	file, err := appendTo(path, keep)
 	if err != nil {
 		return nil, err
 	}

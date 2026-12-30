@@ -43,7 +43,7 @@ func (c *Command) Start(_ context.Context, j job.Job) error {
 		}
 		dir = home
 	}
-	data, err := json.Marshal(shimJob{Command: j.Spec.Command, Env: environment(os.Environ(), j), Dir: dir})
+	data, err := json.Marshal(shimJob{Command: j.Spec.Command, Env: environment(os.Environ(), j), Dir: dir, Keep: keep(j)})
 	if err != nil {
 		return err
 	}

@@ -15,6 +15,9 @@ When its job ends, for whatever reason, another starts after a second, then two,
 It has the same CPU, memory and GPUs meanwhile: no job that waits takes them, and services go before the jobs that wait.
 borgy keeps the last five that ended, with their output: `borgy job list --all` shows them.
 
+As a service may write for ever, borgy keeps the last 32 MB or more of its stdout, and of its stderr; a job's output is never cut.
+That needs a disk that can free the beginning of a file, as ext4, XFS, Btrfs, ZFS and APFS do: on others, all of it stays.
+
 ```sh
 borgy service stop web        # until borgy service start web
 borgy service restart web     # with another job, such as after a new version of its image was pulled
@@ -73,4 +76,3 @@ Without a GPU, the image is `localai/localai:latest`, and there is no `--gpu`.
 ## Not yet
 
 - Nothing checks that a service answers, only that its job runs.
-- All of its output is kept, as for other jobs, until its job is forgotten.

@@ -74,7 +74,7 @@ until_ok sh -c 'nc -w 5 127.0.0.1 18081 </dev/null | grep kept'
 ok 'another took its place' borgy service exec web true
 ok 'remove it' borgy service remove web
 
-# All of a service's output comes through a leader that crashes.
+# All of a service's output comes through a leader that crashes, though Docker keeps only the last of it.
 has 'talk ' 'a service that writes a lot' borgy service run talk --image $image -- sh -c 'i=0; while [ $i -lt 200000 ]; do echo "$i 0123456789 0123456789 0123456789 0123456789 0123456789"; i=$((i + 1)); done; echo the end; exec sleep 1000'
 borgy service logs --follow talk >/tmp/talk 2>&1 &
 talk=$!

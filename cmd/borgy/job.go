@@ -205,6 +205,11 @@ type outputError struct{ error }
 // logs shows a job's output, and counts it in p.
 func logs(ctx context.Context, c *api.Client, id string, p *api.Logs) (job.Job, error) {
 	return c.Logs(ctx, id, *p, func(o api.Output) error {
+		if gone := o.StdoutGone + o.StderrGone; gone > 0 {
+			fmt.Fprintf(cli.Stderr(ctx), "borgy: %s of older output is gone\n", Size(gone))
+			p.Stdout += o.StdoutGone
+			p.Stderr += o.StderrGone
+		}
 		if _, err := cli.Stdout(ctx).Write(o.Stdout); err != nil {
 			return outputError{err}
 		}

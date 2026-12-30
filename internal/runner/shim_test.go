@@ -11,7 +11,7 @@ import (
 
 func TestPipeFullDisk(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "stdout")
-	o, err := newPipe(path)
+	o, err := newPipe(path, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +30,7 @@ func TestPipeFullDisk(t *testing.T) {
 
 // All that the command wrote comes, even if the disk is slow, or another process still has the pipe.
 func TestPipeSlowDisk(t *testing.T) {
-	o, err := newPipe(filepath.Join(t.TempDir(), "stdout"))
+	o, err := newPipe(filepath.Join(t.TempDir(), "stdout"), 0)
 	if err != nil {
 		t.Fatal(err)
 	}

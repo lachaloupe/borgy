@@ -110,9 +110,10 @@ func (c *Client) output(ctx context.Context, j job.Job, follow bool) error {
 	defer files[0].Close()
 	defer files[1].Close()
 	_, err = c.api.Stream(ctx, "POST", "/v1/output", outputParams{j, files[0].Size, files[1].Size, follow}, func(o api.Output) error {
+		err := errors.Join(files[0].Skip(o.StdoutGone), files[1].Skip(o.StderrGone))
 		_, err1 := files[0].Write(o.Stdout)
 		_, err2 := files[1].Write(o.Stderr)
-		return errors.Join(err1, err2)
+		return errors.Join(err, err1, err2)
 	})
 	return problem(ctx, err)
 }
