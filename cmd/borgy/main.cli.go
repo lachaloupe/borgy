@@ -108,18 +108,26 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 							}
 
 							if p := cmd.Args[6]; p.Value != nil {
-								s.On = p.Value.(string)
+								s.GPU = p.Value.(int)
 							}
 
 							if p := cmd.Args[7]; p.Value != nil {
-								s.Need = p.Value.([]string)
+								s.Volume = p.Value.([]string)
 							}
 
 							if p := cmd.Args[8]; p.Value != nil {
-								s.Everywhere = p.Value.(bool)
+								s.On = p.Value.(string)
 							}
 
 							if p := cmd.Args[9]; p.Value != nil {
+								s.Need = p.Value.([]string)
+							}
+
+							if p := cmd.Args[10]; p.Value != nil {
+								s.Everywhere = p.Value.(bool)
+							}
+
+							if p := cmd.Args[11]; p.Value != nil {
 								s.Label = p.Value.([]string)
 							}
 
@@ -174,6 +182,17 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 									return v, err
 								},
 								Help: "Memory it needs, such as 512M or 4G: it waits for it, and with an image can't use more.",
+							},
+							{
+								Name: "gpu",
+								Type: "int",
+								Help: "GPUs it needs, which no other job then has: NVIDIA's only, for now.",
+							},
+							{
+								Name:    "volume",
+								Type:    "[]string",
+								Aliases: []string{"v"},
+								Help:    "Volume to use: NAME:PATH has the one that borgy volume list shows be PATH in the container, and DIR:PATH a directory of the machine, such as .:/src; with :ro at the end, it is read-only. A command only takes NAME, and has its directory in $BORGY_VOLUME_NAME.",
 							},
 							{
 								Name: "on",
@@ -231,18 +250,26 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 							}
 
 							if p := cmd.Args[6]; p.Value != nil {
-								s.On = p.Value.(string)
+								s.GPU = p.Value.(int)
 							}
 
 							if p := cmd.Args[7]; p.Value != nil {
-								s.Need = p.Value.([]string)
+								s.Volume = p.Value.([]string)
 							}
 
 							if p := cmd.Args[8]; p.Value != nil {
-								s.Everywhere = p.Value.(bool)
+								s.On = p.Value.(string)
 							}
 
 							if p := cmd.Args[9]; p.Value != nil {
+								s.Need = p.Value.([]string)
+							}
+
+							if p := cmd.Args[10]; p.Value != nil {
+								s.Everywhere = p.Value.(bool)
+							}
+
+							if p := cmd.Args[11]; p.Value != nil {
 								s.Label = p.Value.([]string)
 							}
 
@@ -297,6 +324,17 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 									return v, err
 								},
 								Help: "Memory it needs, such as 512M or 4G: it waits for it, and with an image can't use more.",
+							},
+							{
+								Name: "gpu",
+								Type: "int",
+								Help: "GPUs it needs, which no other job then has: NVIDIA's only, for now.",
+							},
+							{
+								Name:    "volume",
+								Type:    "[]string",
+								Aliases: []string{"v"},
+								Help:    "Volume to use: NAME:PATH has the one that borgy volume list shows be PATH in the container, and DIR:PATH a directory of the machine, such as .:/src; with :ro at the end, it is read-only. A command only takes NAME, and has its directory in $BORGY_VOLUME_NAME.",
 							},
 							{
 								Name: "on",
@@ -697,6 +735,117 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 								Name: "force",
 								Type: "bool",
 								Help: "Remove it even if jobs run there: they are lost.",
+							},
+						},
+					},
+				},
+			},
+			{
+				Name: "volume",
+				Path: "/borgy/volume",
+				Help: "Names directories of the machines, for jobs to use.",
+				Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+
+					ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/volume")
+					return ctx, nil
+				},
+				Commands: []*cli.Command{
+					{
+						Name: "add",
+						Path: "/borgy/volume/add",
+						Help: "Gives a name to a directory of a machine, for jobs to use it wherever it is.\nborgy copies nothing: several machines may have a volume of the same name, such as from a file server.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := VolumeAddArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.Name = p.Value.(string)
+							}
+
+							if p := cmd.Args[1]; p.Value != nil {
+								s.Dir = p.Value.(string)
+							}
+
+							if p := cmd.Args[2]; p.Value != nil {
+								s.On = p.Value.(string)
+							}
+
+							if err := (RunVolumeAdd)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/volume/add")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/volume/add"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name:       "name",
+								Type:       "string",
+								Help:       "Name for the volume.",
+								Required:   true,
+								Positional: 1,
+							},
+							{
+								Name:       "dir",
+								Type:       "string",
+								Help:       "Directory of the machine: by default, one that borgy makes.",
+								Positional: 1,
+							},
+							{
+								Name: "on",
+								Type: "string",
+								Help: "Machine that has it, by name: by default, the leader's.",
+							},
+						},
+					},
+					{
+						Name: "list",
+						Path: "/borgy/volume/list",
+						Help: "Lists the machines' volumes.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+
+							if err := (RunVolumeList)(ctx); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/volume/list")
+							return ctx, nil
+						},
+					},
+					{
+						Name: "remove",
+						Path: "/borgy/volume/remove",
+						Help: "RunVolumeRemove has borgy forget a volume: its files stay.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := VolumeRemoveArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.Name = p.Value.(string)
+							}
+
+							if p := cmd.Args[1]; p.Value != nil {
+								s.On = p.Value.(string)
+							}
+
+							if err := (RunVolumeRemove)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/volume/remove")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/volume/remove"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name:       "name",
+								Type:       "string",
+								Required:   true,
+								Positional: 1,
+							},
+							{
+								Name: "on",
+								Type: "string",
+								Help: "Machine that has it, by name, if several do.",
 							},
 						},
 					},

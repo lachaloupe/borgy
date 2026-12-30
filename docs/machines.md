@@ -27,12 +27,16 @@ borgy job submit --everywhere sh -c 'apt-get update && apt-get --yes upgrade'   
 
 - `--on NAME`: on that machine, once it is online and has enough left.
 - `--need NAME`, once or more: on the first machine that has all of these capabilities.
-  borgy finds the system, `linux` or `darwin`, the processor, `amd64` or `arm64`, and `docker`.
+  borgy finds the system, `linux` or `darwin`, the processor, `amd64` or `arm64`, `docker`, and `gpu`.
   `borgy machine capabilities pi --add tv` adds others.
 - `--everywhere`, with `borgy job submit`: one job for each machine that could run it.
   A machine that is offline, or that has yet to be upgraded, runs its own later.
-- Otherwise, an image runs on the first machine that has Docker and enough left, and a command on the leader's machine, in the current directory.
+- Otherwise, an image runs on the first machine that has Docker, its volumes and enough left, and a command on the leader's machine, in the current directory.
+  An image with a directory of the machine, such as `--volume .:/src`, is on the leader's too.
   A command that may go elsewhere runs in the home directory there, or `--dir`.
+
+`borgy volume add models /srv/models --on pi` names a directory of another machine as a [volume](jobs.md#volumes).
+Several may have a volume of the same name, if they have the same files, such as from a file server: a job then runs on any of them.
 
 borgy copies no files, and an image must exist for the machine's processor: say `--need amd64` if it is only for that one.
 

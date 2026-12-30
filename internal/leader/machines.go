@@ -51,6 +51,8 @@ type machine struct {
 	// disconnect ends its connection.
 	disconnect       func()
 	freeCPU, freeMem int64
+	// busy are the GPUs that jobs have, by ID.
+	busy map[string]bool
 	// removed has its jobs be lost.
 	removed bool
 }
@@ -100,6 +102,14 @@ func (m *machine) refuses(s *job.Spec) string {
 	has := func(c string) bool {
 		return slices.Contains(m.Info.Capabilities, c) || slices.Contains(m.Capabilities, c)
 	}
+	if s.GPU > len(m.Info.GPUs) {
+		return cmp.Or(m.Info.Lacks["gpu"], fmt.Sprintf("it needs %d GPUs, and this one has %d", s.GPU, len(m.Info.GPUs)))
+	}
+	for _, v := range s.Volumes {
+		if _, ok := m.Volumes[v.Name]; v.Name != "" && !ok {
+			return "it needs the volume " + v.Name
+		}
+	}
 	needs := s.Needs
 	if s.Image != "" {
 		needs = append([]string{"docker"}, needs...)
@@ -127,9 +137,33 @@ func (m *machine) upgraded() *machine {
 	return then
 }
 
+// may says if the machine could run a job again once what it has that doesn't answer for now, such as Docker, does.
+func (m *machine) may(s *job.Spec) bool {
+	then := m.upgraded()
+	then.Info.Lacks = nil
+	for name := range m.Info.Lacks {
+		then.Info.Capabilities = append(slices.Clone(then.Info.Capabilities), name)
+		if name == "gpu" {
+			then.Info.GPUs = make([]runner.GPU, s.GPU)
+		}
+	}
+	return (s.Machine == "" || s.Machine == m.Name) && then.refuses(s) == ""
+}
+
 // fits says if the machine could run a job now. l.mu is locked.
 func (m *machine) fits(s *job.Spec) bool {
-	return m.runner != nil && (s.Machine == "" || s.Machine == m.Name) && s.CPU <= m.freeCPU && s.Mem <= m.freeMem && m.refuses(s) == ""
+	return m.runner != nil && (s.Machine == "" || s.Machine == m.Name) && s.CPU <= m.freeCPU && s.Mem <= m.freeMem && s.GPU <= len(m.freeGPUs()) && m.refuses(s) == ""
+}
+
+// freeGPUs are the IDs of the GPUs that no job has. l.mu is locked.
+func (m *machine) freeGPUs() []string {
+	var ids []string
+	for _, g := range m.Info.GPUs {
+		if !m.busy[g.ID] {
+			ids = append(ids, g.ID)
+		}
+	}
+	return ids
 }
 
 // take has a job have its share of the machine, or give it back. l.mu is locked.
@@ -140,6 +174,30 @@ func (m *machine) take(j *job.Job, take bool) {
 	}
 	m.freeCPU += sign * j.Spec.CPU
 	m.freeMem += sign * j.Spec.Mem
+	if m.busy == nil {
+		m.busy = map[string]bool{}
+	}
+	for _, id := range j.Given.GPUs {
+		if take {
+			m.busy[id] = true
+		} else {
+			delete(m.busy, id)
+		}
+	}
+}
+
+// give is what the machine gives to a job that starts. l.mu is locked.
+func (m *machine) give(s *job.Spec) job.Given {
+	g := job.Given{GPUs: m.freeGPUs()[:s.GPU]}
+	for _, v := range s.Volumes {
+		if v.Name != "" {
+			if g.Volumes == nil {
+				g.Volumes = map[string]string{}
+			}
+			g.Volumes[v.Name] = m.Volumes[v.Name]
+		}
+	}
+	return g
 }
 
 // place sets where a job may run, and returns the machines that could, or why none could ever.
@@ -186,7 +244,7 @@ func (l *Leader) placesNow(s *job.Spec, later bool) ([]string, error) {
 
 // refresh asks the machines what they have.
 func (l *Leader) refresh(ctx context.Context) {
-	// More than each of what they ask takes, at worst: Docker has 10 seconds to answer.
+	// More than each of what they ask takes, at worst: NVIDIA's command may need several seconds.
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	l.mu.Lock()
@@ -430,6 +488,7 @@ func (l *Leader) describe(m *machine) api.Machine {
 	return api.Machine{
 		Name: m.Name, Key: m.Key, State: state, Address: m.address,
 		CPU: m.Info.CPU, FreeCPU: m.freeCPU, Mem: m.Info.Mem, FreeMem: m.freeMem,
+		GPUs: m.Info.GPUs, FreeGPU: len(m.freeGPUs()),
 		Capabilities: slices.Compact(capabilities),
 	}
 }
@@ -446,6 +505,7 @@ func (l *Leader) listMachines() []api.Machine {
 		pending = append(pending, api.Machine{
 			Name: p.hello.Name, Key: key, State: api.Pending, Address: p.address,
 			CPU: p.hello.Info.CPU, FreeCPU: p.hello.Info.CPU, Mem: p.hello.Info.Mem, FreeMem: p.hello.Info.Mem,
+			GPUs: p.hello.Info.GPUs, FreeGPU: len(p.hello.Info.GPUs),
 			Capabilities: p.hello.Info.Capabilities,
 		})
 	}

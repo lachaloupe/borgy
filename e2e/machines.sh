@@ -95,6 +95,9 @@ main() {
 	has pi 'a command for a capability' $leader borgy job run --need tv --need linux hostname
 	refused 'it needs nonsense' 'a capability that nobody has' $leader borgy job run --need nonsense hostname
 	refused 'from the root' 'a relative directory elsewhere' $leader borgy job run --on pi --dir x pwd
+	has 'data is /root/.local/share/borgy/volumes/data on server' 'a volume on another machine' $leader borgy volume add data --on server
+	refused 'it needs the volume data' 'only that one has it' $leader borgy job run -v data hostname
+	has server 'a job that uses it' $leader borgy job run --need linux -v data sh -c 'cd $BORGY_VOLUME_DATA && hostname'
 	$leader borgy job run --on server sh -c 'echo out; echo err >&2; exit 7' >/tmp/borgy-e2e-out 2>/tmp/borgy-e2e-err
 	ok 'its exit code' [ $? -eq 7 ]
 	ok 'its output' [ "$(cat /tmp/borgy-e2e-out /tmp/borgy-e2e-err)" = "$(printf 'out\nerr')" ]

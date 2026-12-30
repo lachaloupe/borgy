@@ -49,6 +49,11 @@ var CLI = cli.Command{
 			{Name: "capabilities", Handler: RunMachineCapabilities},
 			{Name: "remove", Handler: RunMachineRemove},
 		}},
+		{Name: "volume", Help: "Names directories of the machines, for jobs to use.", Commands: []*cli.Command{
+			{Name: "add", Handler: RunVolumeAdd},
+			{Name: "list", Handler: RunVolumeList},
+			{Name: "remove", Handler: RunVolumeRemove},
+		}},
 		{Name: "client", Help: "Has other machines, such as a laptop, use this cluster without running its jobs.", Commands: []*cli.Command{
 			{Name: "add", Handler: RunClientAdd},
 			{Name: "list", Handler: RunClientList},

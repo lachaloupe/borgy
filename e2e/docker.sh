@@ -1,7 +1,8 @@
 #!/bin/sh
 # Checks jobs that run images, in the host's Docker.
 . /e2e/lib.sh
-export BORGY_HOME=/tmp/cluster
+# A directory of the host's, by the same path here, for its Docker to find what is there.
+export BORGY_HOME="$SHARED/cluster"
 log=$BORGY_HOME/daemon.log
 image=alpine:3
 crash() { kill -9 "$(pgrep -f 'daemon run')"; }
@@ -18,6 +19,18 @@ has '50000 100000' 'no more CPU than it needs' borgy job run -i $image --cpu 0.5
 has 67108864 'no more memory than it needs' borgy job run -i $image --mem 64M cat /sys/fs/cgroup/memory.max
 refused nonsense 'a command that is not there' borgy job run -i $image nonsense
 refused 'localhost:1/' 'an image that is not there' borgy job run -i localhost:1/nonsense true
+
+has 'data is' 'a volume' borgy volume add data
+ok 'write to it, as any user' borgy job run -i $image -v data:/data sh -c 'echo kept >/data/a'
+has kept 'read from it' borgy job run -i $image -v data:/x:ro cat /x/a
+borgy volume add theirs >/dev/null
+ok 'a container makes it its own' borgy job run -i $image -v theirs:/x chown 12345 /x
+has 12345 'and another finds it so' borgy job run -i $image -v theirs:/x stat -c %u /x
+refused 'Read-only' 'write to it read-only' borgy job run -i $image -v data:/x:ro touch /x/b
+mkdir -p "$SHARED/a,b"
+echo here >"$SHARED/a,b/file"
+has here 'a directory' sh -c "cd '$SHARED' && borgy job run -i $image -v ./a,b:/x cat /x/file"
+refused 'does not exist' 'a directory that is not there' borgy job run -i $image -v "$SHARED/none:/x" true
 
 borgy job run -i $image sh -c 'i=0; while [ $i -lt 40 ]; do echo $i; i=$((i + 1)); sleep 0.1; done; exit 3' >/tmp/out 2>/tmp/err &
 run=$!

@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -58,13 +59,25 @@ func RunMachineList(ctx context.Context) error {
 		return err
 	}
 	w := tabwriter.NewWriter(cli.Stdout(ctx), 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "NAME\tSTATE\tFREE CPU\tFREE MEM\tCAPABILITIES\tADDRESS\tKEY")
+	fmt.Fprintln(w, "NAME\tSTATE\tFREE CPU\tFREE MEM\tFREE GPU\tCAPABILITIES\tADDRESS\tKEY")
 	for _, m := range machines {
 		cpu := func(n int64) string { return strconv.FormatFloat(float64(n)/1000, 'f', -1, 64) }
-		fmt.Fprintf(w, "%s\t%s\t%s/%s\t%s/%s\t%s\t%s\t%s\n", m.Name, m.State, cpu(m.FreeCPU), cpu(m.CPU), Size(max(m.FreeMem, 0)), Size(m.Mem),
+		fmt.Fprintf(w, "%s\t%s\t%s/%s\t%s/%s\t%s\t%s\t%s\t%s\n", m.Name, m.State, cpu(m.FreeCPU), cpu(m.CPU), Size(max(m.FreeMem, 0)), Size(m.Mem), gpus(m),
 			printable(strings.Join(m.Capabilities, ",")), cmp.Or(m.Address, "-"), cmp.Or(m.Key, "-"))
 	}
 	return w.Flush()
+}
+
+// gpus says how many GPUs of a machine are free, and which it has.
+func gpus(m api.Machine) string {
+	if len(m.GPUs) == 0 {
+		return "-"
+	}
+	var names []string
+	for _, g := range m.GPUs {
+		names = append(names, printable(g.Name))
+	}
+	return fmt.Sprintf("%d/%d %s", m.FreeGPU, len(m.GPUs), strings.Join(slices.Compact(slices.Sorted(slices.Values(names))), ", "))
 }
 
 type MachineApproveArgs struct {

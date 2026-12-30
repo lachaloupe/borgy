@@ -18,6 +18,11 @@ Nothing needs to be set up: the first command starts a leader in the background,
 - `--cpu`, 1 by default, and `--mem`: the job waits until the others leave enough.
   A smaller job may start before a larger one that waits.
   Docker holds a job with an image to them, but nothing holds a command to them.
+- `--gpu`: as many GPUs, for itself: a container only sees those, and a command finds them in `CUDA_VISIBLE_DEVICES`, which CUDA programs follow.
+  borgy finds NVIDIA's GPUs with their driver's `nvidia-smi`, and Docker needs [NVIDIA's toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) to give them to a container.
+  Two jobs never share one, so a job that keeps a GPU keeps it all.
+  A command without `--gpu` finds that variable empty, for CUDA to use none.
+- `--volume`: [directories of the machine](#volumes).
 - `--dir`: a command runs in the current directory by default, and an image in its own.
 - `--env NAME=VALUE`, or `--env NAME` for the value it has here.
   Otherwise a command only gets the usual variables, such as `HOME` and `PATH`, from the leader, and an image its own.
@@ -28,6 +33,27 @@ Nothing needs to be set up: the first command starts a leader in the background,
 - Nothing on its stdin.
 
 A command runs as you do, with all of your rights.
+
+## Volumes
+
+What a container writes goes away with it, but not what it writes to a directory of the machine:
+
+```sh
+borgy job run --image golang --volume .:/src --dir /src go test ./...
+```
+
+A volume is a name for such a directory, so that jobs don't need to know where it is:
+
+```sh
+borgy volume add models /srv/models      # or without a directory, for one that borgy makes
+borgy job run --image alpine:3 --volume models:/models:ro ls /models
+borgy job run --volume models sh -c 'ls $BORGY_VOLUME_MODELS'
+```
+
+`:ro` has it be read-only.
+A command isn't in a container, and gets the volume's directory in a variable instead: `BORGY_VOLUME_` and its name in capitals, with `_` for `-` and `.`.
+
+borgy copies nothing, and never removes a volume's files, even with `borgy volume remove`.
 
 ## Inside a job that runs
 

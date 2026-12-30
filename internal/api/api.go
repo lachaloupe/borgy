@@ -15,6 +15,10 @@
 //	POST /v1/machines/{name}/capabilities  a Capabilities, for the Machine
 //	POST /v1/machines/{name}/remove        a Remove
 //
+//	GET  /v1/volumes                for some Volume
+//	POST /v1/volumes/{name}/add     a VolumeAdd, for the Volume
+//	POST /v1/volumes/{name}/remove  a VolumeRemove, for the Volume
+//
 //	GET  /v1/clients                for some ClientMachine
 //	POST /v1/clients/invite         an Invite, for an Invited
 //	POST /v1/clients/approve        a ClientApprove, for the ClientMachine
@@ -89,6 +93,30 @@ type Machine struct {
 	FreeMem int64 `json:"free_mem"`
 	// Capabilities are those that borgy finds, and those that people add.
 	Capabilities []string `json:"capabilities"`
+	// FreeGPU is how many of its GPUs no job has.
+	GPUs    []runner.GPU `json:"gpus,omitempty"`
+	FreeGPU int          `json:"free_gpu,omitempty"`
+}
+
+// Volume is a directory that a machine has under a name.
+type Volume struct {
+	Name    string `json:"name"`
+	Machine string `json:"machine"`
+	Dir     string `json:"dir"`
+}
+
+// VolumeAdd has a machine have a volume.
+type VolumeAdd struct {
+	// Machine is its name, or empty for the leader's.
+	Machine string `json:"machine,omitempty"`
+	// Dir is the directory, or empty for one that borgy makes.
+	Dir string `json:"dir,omitempty"`
+}
+
+// VolumeRemove has a machine have a volume no more: its files stay.
+type VolumeRemove struct {
+	// Machine is its name, or empty for the only one that has the volume.
+	Machine string `json:"machine,omitempty"`
 }
 
 // MachineState is where a machine is at.
@@ -223,6 +251,21 @@ func (c *Client) SetCapabilities(ctx context.Context, name string, p Capabilitie
 // RemoveMachine removes a machine.
 func (c *Client) RemoveMachine(ctx context.Context, name string, p Remove) error {
 	return c.Call(ctx, "POST", "/v1/machines/"+url.PathEscape(name)+"/remove", p, nil)
+}
+
+// Volumes returns the machines' volumes, by name.
+func (c *Client) Volumes(ctx context.Context) (volumes []Volume, err error) {
+	return volumes, c.Call(ctx, "GET", "/v1/volumes", nil, &volumes)
+}
+
+// AddVolume has a machine have a volume.
+func (c *Client) AddVolume(ctx context.Context, name string, p VolumeAdd) (v Volume, err error) {
+	return v, c.Call(ctx, "POST", "/v1/volumes/"+url.PathEscape(name)+"/add", p, &v)
+}
+
+// RemoveVolume has a machine have a volume no more.
+func (c *Client) RemoveVolume(ctx context.Context, name string, p VolumeRemove) (v Volume, err error) {
+	return v, c.Call(ctx, "POST", "/v1/volumes/"+url.PathEscape(name)+"/remove", p, &v)
 }
 
 // Clients returns the machines whose commands may go to the cluster.

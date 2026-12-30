@@ -30,6 +30,7 @@ CREATE TABLE jobs (
 	spec TEXT NOT NULL,
 	state TEXT NOT NULL,
 	machine TEXT NOT NULL,
+	given TEXT NOT NULL DEFAULT '{}',
 	stop INTEGER NOT NULL,
 	exit_code INTEGER NOT NULL,
 	error TEXT NOT NULL,
@@ -45,6 +46,7 @@ CREATE TABLE machines (
 	name TEXT NOT NULL UNIQUE,
 	key TEXT NOT NULL UNIQUE,
 	capabilities TEXT NOT NULL,
+	volumes TEXT NOT NULL,
 	info TEXT NOT NULL
 );
 CREATE TABLE clients (
@@ -132,13 +134,17 @@ func (s *Store) Add(ctx context.Context, j job.Job) error {
 
 // Update writes what became of a job.
 func (s *Store) Update(ctx context.Context, j job.Job) error {
-	_, err := s.db.ExecContext(ctx, `
-		UPDATE jobs SET state = ?, machine = ?, stop = ?, exit_code = ?, error = ?, started = ?, ended = ?, remains = ? WHERE id = ?`,
-		string(j.State), j.Machine, j.Stop, j.ExitCode, j.Error, millis(j.Started), millis(j.Ended), j.Remains, j.ID)
+	given, err := json.Marshal(j.Given)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `
+		UPDATE jobs SET state = ?, machine = ?, given = ?, stop = ?, exit_code = ?, error = ?, started = ?, ended = ?, remains = ? WHERE id = ?`,
+		string(j.State), j.Machine, string(given), j.Stop, j.ExitCode, j.Error, millis(j.Started), millis(j.Ended), j.Remains, j.ID)
 	return err
 }
 
-const columns = "SELECT id, account, owner, spec, state, machine, stop, exit_code, error, created, started, ended, remains FROM jobs "
+const columns = "SELECT id, account, owner, spec, state, machine, given, stop, exit_code, error, created, started, ended, remains FROM jobs "
 
 // Get returns the job whose ID starts with id, if only one's does.
 func (s *Store) Get(ctx context.Context, id string) (job.Job, error) {
@@ -181,12 +187,12 @@ func (s *Store) query(ctx context.Context, query string, args ...any) ([]job.Job
 	jobs := []job.Job{}
 	for rows.Next() {
 		var j job.Job
-		var spec, state string
+		var spec, state, given string
 		var created, started, ended int64
-		if err := rows.Scan(&j.ID, &j.Account, &j.Owner, &spec, &state, &j.Machine, &j.Stop, &j.ExitCode, &j.Error, &created, &started, &ended, &j.Remains); err != nil {
+		if err := rows.Scan(&j.ID, &j.Account, &j.Owner, &spec, &state, &j.Machine, &given, &j.Stop, &j.ExitCode, &j.Error, &created, &started, &ended, &j.Remains); err != nil {
 			return nil, err
 		}
-		if err := json.Unmarshal([]byte(spec), &j.Spec); err != nil {
+		if err := errors.Join(json.Unmarshal([]byte(spec), &j.Spec), json.Unmarshal([]byte(given), &j.Given)); err != nil {
 			return nil, fmt.Errorf("job %s: %w", j.ID, err)
 		}
 		j.State = job.State(state)
@@ -203,13 +209,15 @@ type Machine struct {
 	Key string
 	// Capabilities are those that people added.
 	Capabilities []string
+	// Volumes are the directories of its volumes, by name.
+	Volumes map[string]string
 	// Info is what it had when it last said.
 	Info runner.Info
 }
 
 // Machines returns the machines, the oldest first.
 func (s *Store) Machines(ctx context.Context) ([]Machine, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT name, key, capabilities, info FROM machines ORDER BY seq")
+	rows, err := s.db.QueryContext(ctx, "SELECT name, key, capabilities, volumes, info FROM machines ORDER BY seq")
 	if err != nil {
 		return nil, err
 	}
@@ -217,11 +225,11 @@ func (s *Store) Machines(ctx context.Context) ([]Machine, error) {
 	var machines []Machine
 	for rows.Next() {
 		var m Machine
-		var capabilities, info string
-		if err := rows.Scan(&m.Name, &m.Key, &capabilities, &info); err != nil {
+		var capabilities, volumes, info string
+		if err := rows.Scan(&m.Name, &m.Key, &capabilities, &volumes, &info); err != nil {
 			return nil, err
 		}
-		if err := errors.Join(json.Unmarshal([]byte(capabilities), &m.Capabilities), json.Unmarshal([]byte(info), &m.Info)); err != nil {
+		if err := errors.Join(json.Unmarshal([]byte(capabilities), &m.Capabilities), json.Unmarshal([]byte(volumes), &m.Volumes), json.Unmarshal([]byte(info), &m.Info)); err != nil {
 			return nil, fmt.Errorf("machine %s: %w", m.Name, err)
 		}
 		machines = append(machines, m)
@@ -235,14 +243,18 @@ func (s *Store) SaveMachine(ctx context.Context, m Machine) error {
 	if err != nil {
 		return err
 	}
+	volumes, err := json.Marshal(m.Volumes)
+	if err != nil {
+		return err
+	}
 	info, err := json.Marshal(m.Info)
 	if err != nil {
 		return err
 	}
 	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO machines (name, key, capabilities, info) VALUES (?, ?, ?, ?)
-		ON CONFLICT (key) DO UPDATE SET capabilities = excluded.capabilities, info = excluded.info`,
-		m.Name, m.Key, string(capabilities), string(info))
+		INSERT INTO machines (name, key, capabilities, volumes, info) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT (key) DO UPDATE SET capabilities = excluded.capabilities, volumes = excluded.volumes, info = excluded.info`,
+		m.Name, m.Key, string(capabilities), string(volumes), string(info))
 	return err
 }
 

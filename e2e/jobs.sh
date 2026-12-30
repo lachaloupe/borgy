@@ -26,6 +26,31 @@ refused 'docker is unavailable' 'an image without Docker' borgy job run --image 
 has 'one two three' 'all that goes to /dev/stdout' sh -c 'echo $(borgy job run -- sh -c "echo one; echo two >/dev/stdout; echo three >/dev/stdout")'
 has 'done' 'it does not wait for what left it' timeout 20 borgy job run -- sh -c 'setsid sleep 60 & echo done'
 
+# Volumes, and GPUs, by what their driver would say.
+has '/.local/share/borgy/volumes/data on' 'a volume' borgy volume add data
+ok 'write to it' borgy job run -v data sh -c 'echo kept >"$BORGY_VOLUME_DATA/a"'
+has kept 'read from it' borgy job run -v data sh -c 'cat "$BORGY_VOLUME_DATA/a"'
+mkdir big
+has 'big-1 is /tmp/big on' 'a volume of a directory that is there' borgy volume add big-1 big
+has /tmp/big 'its directory' borgy job run -v big-1 sh -c 'echo $BORGY_VOLUME_BIG_1'
+rmdir big
+refused 'the volume big-1: stat /tmp/big' 'one that is not there anymore' borgy job run -v big-1 true
+has 'big-1 data' 'the volumes' sh -c "borgy volume list | sed 1d | cut -d' ' -f1 | tr '\n' ' '"
+ok 'forget one' borgy volume remove big-1
+refused 'needs the volume big-1' 'a volume that nobody has' borgy job run -v big-1 true
+refused 'by its name only' 'a directory for a command' borgy job run -v /tmp:/x true
+refused 'it needs 1 GPUs, and this one has 0' 'no GPU' borgy job run --gpu 1 true
+printf '#!/bin/sh\necho "GPU-a, NVIDIA X, 1024"\necho "GPU-b, NVIDIA X, 1024"\n' >nvidia-smi
+chmod 755 nvidia-smi
+borgy daemon stop
+export PATH="$PATH:/tmp"
+has 'gpus=GPU-a,GPU-b' 'GPUs' borgy job run --gpu 2 sh -c 'echo gpus=$CUDA_VISIBLE_DEVICES'
+has 'gpus=none' 'none without asking' borgy job run sh -c 'echo gpus=${CUDA_VISIBLE_DEVICES-all}none'
+id=$(borgy job submit --gpu 1 sleep 60)
+has '1/2 NVIDIA X' 'one is taken' borgy machine list
+has gpus=GPU-b 'a job has the other' borgy job run --gpu 1 sh -c 'echo gpus=$CUDA_VISIBLE_DEVICES'
+borgy job stop "$id" >/dev/null
+
 id=$(borgy job submit sh -c 'echo begin; sleep 60')
 until_ok sh -c "borgy job logs $id | grep begin"
 has "$id running" 'a job that runs' sh -c "borgy job list | tr -s ' '"

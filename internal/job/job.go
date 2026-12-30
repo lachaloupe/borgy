@@ -28,6 +28,10 @@ type Spec struct {
 	CPU int64 `json:"cpu"`
 	// Mem is in bytes, or 0 if the job doesn't say.
 	Mem int64 `json:"mem,omitempty"`
+	// GPU is how many GPUs it has for itself.
+	GPU int `json:"gpu,omitempty"`
+	// Volumes are directories that it uses.
+	Volumes []Volume `json:"volumes,omitempty"`
 	// Needs are capabilities that its machine must have.
 	Needs []string `json:"needs,omitempty"`
 	// Machine is the only one that may run it, by name.
@@ -35,6 +39,37 @@ type Spec struct {
 	Machine string `json:"machine,omitempty"`
 	// Labels say what the job is for, such as the agent and the session that submit it: they mean nothing to borgy, and prove nothing.
 	Labels map[string]string `json:"labels,omitempty"`
+}
+
+// Volume is a directory that a job uses.
+type Volume struct {
+	// Name is that of a volume that its machine must have, or else Dir is a directory there, which is only for an image: a command has them all.
+	Name string `json:"name,omitempty"`
+	Dir  string `json:"dir,omitempty"`
+	// At is where a container has it; a command finds it in the variable that Variable says.
+	At       string `json:"at,omitempty"`
+	ReadOnly bool   `json:"read_only,omitempty"`
+}
+
+// Variable is the variable that has the directory of the volume name, for a command.
+func Variable(name string) string {
+	return "BORGY_VOLUME_" + strings.NewReplacer(".", "_", "-", "_").Replace(strings.ToUpper(name))
+}
+
+func (v Volume) check(image bool) error {
+	switch {
+	case (v.Name == "") == (v.Dir == ""):
+		return errors.New("a volume has either a name or a directory")
+	case v.Name != "" && !ValidName(v.Name):
+		return fmt.Errorf("%q isn't the name of a volume", v.Name)
+	case !image && (v.Dir != "" || v.At != "" || v.ReadOnly):
+		return errors.New("a command uses a volume by its name only: nothing can put it elsewhere for it, or have it be read-only")
+	case v.Dir != "" && !filepath.IsAbs(v.Dir), image && !filepath.IsAbs(v.At):
+		return fmt.Errorf("the volume %s needs a path from the root, in the container too", v.Name+v.Dir)
+	case strings.ContainsFunc(v.Dir+v.At, unicode.IsControl):
+		return errors.New("a control character in a volume's path")
+	}
+	return nil
 }
 
 // Check says what is wrong with the spec, if anything.
@@ -56,6 +91,22 @@ func (s *Spec) Check() error {
 	}
 	if s.Mem < 0 {
 		return errors.New("a job can't need less than no memory")
+	}
+	if s.GPU < 0 {
+		return errors.New("a job can't need less than no GPU")
+	}
+	variables := map[string]string{}
+	for _, v := range s.Volumes {
+		if err := v.check(s.Image != ""); err != nil {
+			return err
+		}
+		if s.Image == "" {
+			name := Variable(v.Name)
+			if other := variables[name]; other != "" {
+				return fmt.Errorf("the volumes %s and %s would both be in %s", other, v.Name, name)
+			}
+			variables[name] = v.Name
+		}
 	}
 	for _, arg := range append(append([]string{s.Dir}, s.Command...), s.Env...) {
 		if strings.ContainsRune(arg, 0) {
@@ -130,6 +181,8 @@ type Job struct {
 	State   State  `json:"state"`
 	// Machine is where it runs, or ran, once that is decided.
 	Machine string `json:"machine,omitempty"`
+	// Given is what it has there.
+	Given Given `json:"given,omitzero"`
 	// Stop says that someone asked to stop it.
 	Stop bool `json:"stop,omitempty"`
 	// ExitCode is the command's, or 128 and the number of the signal that ended it.
@@ -142,6 +195,17 @@ type Job struct {
 	// Remains says that its machine may have some of it left, such as its container, though it ended.
 	Remains bool `json:"-"`
 }
+
+// Given is what a machine gives to a job.
+type Given struct {
+	// GPUs are the IDs of its GPUs.
+	GPUs []string `json:"gpus,omitempty"`
+	// Volumes are the directories of its volumes, by name.
+	Volumes map[string]string `json:"volumes,omitempty"`
+}
+
+// IsZero says that there is nothing.
+func (g Given) IsZero() bool { return len(g.GPUs) == 0 && len(g.Volumes) == 0 }
 
 // NewID makes a job's ID: 8 letters and digits, none easy to take for another.
 func NewID() string {

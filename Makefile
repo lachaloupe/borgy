@@ -88,13 +88,15 @@ run/e2e/machines.sh: e2e-build
 	@e2e/machines.sh
 
 e2e-build:
-	rm -rf cov/e2e && mkdir -p cov/e2e
+	rm -rf cov/e2e cov/shared && mkdir -p cov/e2e cov/shared
 	$(GO) sh -ec 'go build $(COVER) -o bin/cover/ ./cmd/...; go build $(COVER) -ldflags "-X github.com/lachaloupe/cli.Version=v1.2.3" -o bin/cover/release/ ./cmd/...'
 
 # docker.sh runs jobs in the host's Docker.
 DOCKER_SOCKET ?= /var/run/docker.sock
+# What its jobs find on the host.
+SHARED := $(CURDIR)/cov/shared
 run/e2e/docker.sh: E2E_IMAGE = docker:29-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439
-run/e2e/docker.sh: E2E_FLAGS = --group-add $(shell stat -c %g $(DOCKER_SOCKET)) -v $(DOCKER_SOCKET):/var/run/docker.sock --entrypoint ""
+run/e2e/docker.sh: E2E_FLAGS = --group-add $(shell stat -c %g $(DOCKER_SOCKET)) -v $(DOCKER_SOCKET):/var/run/docker.sock --entrypoint "" -v $(SHARED):$(SHARED) -e SHARED=$(SHARED)
 
 $(filter-out run/e2e/service.sh run/e2e/machines.sh,$(RUNS)): run/%: e2e-build
 	@docker run --rm --init --user $(shell id -u):$(shell id -g) -e HOME=/tmp/home $(E2E_FLAGS) \

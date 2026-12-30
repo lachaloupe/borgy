@@ -82,6 +82,13 @@ func (l *Leader) handler() http.Handler {
 			return struct{}{}, l.remove(r.Context(), r.PathValue("name"), p.Force)
 		})
 	})
+	handle("GET /v1/volumes", func(*http.Request) (any, error) { return l.listVolumes(), nil })
+	handle("POST /v1/volumes/{name}/add", func(r *http.Request) (any, error) {
+		return with(r, func(p api.VolumeAdd) (any, error) { return l.addVolume(r.PathValue("name"), p) })
+	})
+	handle("POST /v1/volumes/{name}/remove", func(r *http.Request) (any, error) {
+		return with(r, func(p api.VolumeRemove) (any, error) { return l.removeVolume(r.PathValue("name"), p) })
+	})
 	handle("GET /v1/clients", func(*http.Request) (any, error) { return l.listClients(), nil })
 	handle("POST /v1/clients/invite", func(r *http.Request) (any, error) {
 		return with(r, func(p api.Invite) (any, error) { return l.invite(r.Context(), p, true) })

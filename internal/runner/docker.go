@@ -86,13 +86,23 @@ func (d *Docker) Start(ctx context.Context, j job.Job) error {
 	return nil
 }
 
+// containerEnv is what a container gets, but for what its image says.
+func containerEnv(j job.Job) []string {
+	env := []string{"BORGY_JOB_ID=" + j.ID}
+	if len(j.Given.GPUs) == 0 && mayHaveGPUs() {
+		// Images ask for all of them, and get them if NVIDIA's runtime is Docker's default.
+		env = append(env, "NVIDIA_VISIBLE_DEVICES=void")
+	}
+	return append(env, j.Spec.Env...)
+}
+
 func (d *Docker) create(ctx context.Context, j job.Job) error {
-	if err := d.Dirs.make(j); err != nil {
+	if err := errors.Join(d.Dirs.make(j), d.Dirs.makeVolumes(j)); err != nil {
 		return err
 	}
 	// In a file, as other users can see a command's arguments.
 	env := d.Dirs.path(j, "env")
-	if err := os.WriteFile(env, []byte(strings.Join(append([]string{"BORGY_JOB_ID=" + j.ID}, j.Spec.Env...), "\n")+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(env, []byte(strings.Join(containerEnv(j), "\n")+"\n"), 0o600); err != nil {
 		return err
 	}
 	defer os.Remove(env)
@@ -106,6 +116,13 @@ func (d *Docker) create(ctx context.Context, j job.Job) error {
 	}
 	if j.Spec.Mem > 0 {
 		args = append(args, "--memory", strconv.FormatInt(j.Spec.Mem, 10))
+	}
+	if len(j.Given.GPUs) > 0 {
+		// The quotes are for docker, which reads it as CSV.
+		args = append(args, "--gpus", `"device=`+strings.Join(j.Given.GPUs, ",")+`"`)
+	}
+	for _, v := range j.Spec.Volumes {
+		args = append(args, "--mount", mount(v, j.Given.Volumes))
 	}
 	if j.Spec.Dir != "" {
 		args = append(args, "--workdir", j.Spec.Dir)

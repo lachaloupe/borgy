@@ -27,8 +27,13 @@ type Command struct {
 
 // Start starts the job's shim.
 func (c *Command) Start(_ context.Context, j job.Job) error {
-	if err := c.Dirs.make(j); err != nil {
+	if err := errors.Join(c.Dirs.make(j), c.Dirs.makeVolumes(j)); err != nil {
 		return err
+	}
+	for name, dir := range j.Given.Volumes {
+		if _, err := os.Stat(dir); err != nil {
+			return fmt.Errorf("the volume %s: %w", name, err)
+		}
 	}
 	dir := j.Spec.Dir
 	if dir == "" {
@@ -85,6 +90,15 @@ func environment(leader []string, j job.Job) []string {
 		}
 	}
 	env = append(env, "BORGY_JOB_ID="+j.ID)
+	if len(j.Given.GPUs) > 0 {
+		env = append(env, "CUDA_VISIBLE_DEVICES="+strings.Join(j.Given.GPUs, ","))
+	} else if mayHaveGPUs() {
+		// Without it, CUDA has them all, and other jobs' too.
+		env = append(env, "CUDA_VISIBLE_DEVICES=")
+	}
+	for name, dir := range j.Given.Volumes {
+		env = append(env, job.Variable(name)+"="+dir)
+	}
 	return append(env, j.Spec.Env...)
 }
 

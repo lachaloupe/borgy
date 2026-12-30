@@ -41,6 +41,10 @@ func TestRequests(t *testing.T) {
 		{"POST", "/v1/jobs/none/stop", "", 404, "no such job"},
 		{"GET", "/v1/jobs/none/logs", "", 404, "no such job"},
 		{"GET", "/v1/jobs/none/logs?stdout=-1", "", 400, "stdout"},
+		{"POST", "/v1/volumes/a/add", `{"dir":"/a"}`, 200, `"dir":"/a"`},
+		{"GET", "/v1/volumes", "", 200, `[{"name":"a"`},
+		{"POST", "/v1/volumes/a/remove", `{}`, 200, `"dir":"/a"`},
+		{"POST", "/v1/volumes/a/remove", `{}`, 404, "no volume a"},
 		{"GET", "/v2/jobs", "", 501, "another version"},
 		{"DELETE", "/v1/jobs", "", 501, "another version"},
 	} {

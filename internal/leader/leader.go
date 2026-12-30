@@ -250,9 +250,10 @@ func (l *Leader) addJob(ctx context.Context, spec job.Spec) (job.Job, error) {
 	return e.job, nil
 }
 
-// setMachine has a job run on the leader's machine if it doesn't say where it runs, and may only make sense there, as a command does.
+// setMachine has a job run on the leader's machine if it doesn't say where it runs, and may only make sense there: a command, or an image with a directory of the machine's.
 func (l *Leader) setMachine(s *job.Spec) {
-	if s.Image == "" && s.Machine == "" && len(s.Needs) == 0 {
+	own := s.Image == "" || slices.ContainsFunc(s.Volumes, func(v job.Volume) bool { return v.Dir != "" })
+	if own && s.Machine == "" && len(s.Needs) == 0 {
 		s.Machine = l.name()
 	}
 }
@@ -312,7 +313,7 @@ func (l *Leader) schedule() {
 			if !m.fits(s) {
 				continue
 			}
-			e.job.State, e.job.Machine = job.Starting, m.Name
+			e.job.State, e.job.Machine, e.job.Given = job.Starting, m.Name, m.give(s)
 			l.save(e.job)
 			l.launch(e, m)
 			return true

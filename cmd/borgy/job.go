@@ -47,6 +47,13 @@ type JobArgs struct {
 	// Memory it needs, such as 512M or 4G: it waits for it, and with an image can't use more.
 	Mem Size
 
+	// GPUs it needs, which no other job then has: NVIDIA's only, for now.
+	GPU int
+
+	// Volume to use: NAME:PATH has the one that borgy volume list shows be PATH in the container, and DIR:PATH a directory of the machine, such as .:/src; with :ro at the end, it is read-only. A command only takes NAME, and has its directory in $BORGY_VOLUME_NAME.
+	//cli:alias=v
+	Volume []string
+
 	// Machine to run it on, by name: it waits for that one.
 	On string
 
@@ -64,7 +71,7 @@ type JobArgs struct {
 
 // spec is the job, for this machine's own cluster or for another, remote.
 func (args JobArgs) spec(remote bool) (job.Spec, error) {
-	s := job.Spec{Image: args.Image, Command: args.Command, Dir: args.Dir, CPU: int64(args.CPU*1000 + 0.5), Mem: int64(args.Mem), Machine: args.On, Needs: args.Need}
+	s := job.Spec{Image: args.Image, Command: args.Command, Dir: args.Dir, CPU: int64(args.CPU*1000 + 0.5), Mem: int64(args.Mem), GPU: args.GPU, Machine: args.On, Needs: args.Need}
 	elsewhere := remote || args.On != "" || len(args.Need) > 0 || args.Everywhere
 	switch {
 	case s.Image != "":
@@ -76,6 +83,13 @@ func (args JobArgs) spec(remote bool) (job.Spec, error) {
 			return s, err
 		}
 		s.Dir = dir
+	}
+	for _, text := range args.Volume {
+		v, err := volume(text, elsewhere)
+		if err != nil {
+			return s, err
+		}
+		s.Volumes = append(s.Volumes, v)
 	}
 	for _, v := range args.Env {
 		if !strings.Contains(v, "=") {

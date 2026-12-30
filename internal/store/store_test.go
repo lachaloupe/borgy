@@ -37,6 +37,7 @@ func TestJobs(t *testing.T) {
 	if err := s.Add(ctx, a); err == nil {
 		t.Error("the same job twice")
 	}
+	b.Given = job.Given{GPUs: []string{"g"}, Volumes: map[string]string{"v": "/v"}}
 	b.State, b.Stop, b.ExitCode, b.Error, b.Ended, b.Remains = job.Stopped, true, 143, "why", now, true
 	if err := s.Update(ctx, b); err != nil {
 		t.Fatal(err)
@@ -93,8 +94,8 @@ func TestNewer(t *testing.T) {
 func TestMachines(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "db"))
 	ctx := t.Context()
-	a := Machine{Name: "a", Info: runner.Info{CPU: 1, Mem: 2, Capabilities: []string{"linux"}, Lacks: map[string]string{"docker": "no"}}}
-	b := Machine{Name: "b", Key: "k", Capabilities: []string{"tv"}}
+	a := Machine{Name: "a", Info: runner.Info{CPU: 1, Mem: 2, GPUs: []runner.GPU{{ID: "g", Mem: 3}}, Capabilities: []string{"linux"}, Lacks: map[string]string{"docker": "no"}}}
+	b := Machine{Name: "b", Key: "k", Capabilities: []string{"tv"}, Volumes: map[string]string{"v": "/v"}}
 	for _, m := range []Machine{a, {Name: "b", Key: "k"}, b} {
 		if err := s.SaveMachine(ctx, m); err != nil {
 			t.Fatal(err)

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/lachaloupe/borgy/internal/job"
@@ -96,6 +97,10 @@ type Info struct {
 	Mem int64 `json:"mem"`
 	// Protocol is what the machine's borgy knows of the leader's requests: it refuses what it doesn't know in them.
 	Protocol int `json:"protocol,omitempty"`
+	// GPUs are those that borgy can give to jobs.
+	GPUs []GPU `json:"gpus,omitempty"`
+	// Volumes is the directory of the volumes that nobody gave one to.
+	Volumes string `json:"volumes,omitempty"`
 	// Capabilities are what borgy finds by itself.
 	Capabilities []string `json:"capabilities,omitempty"`
 	// Lacks says why it doesn't have others, if there is more to say.
@@ -108,11 +113,21 @@ func (l *Local) Info(ctx context.Context) (Info, error) {
 	if err != nil {
 		return Info{}, err
 	}
-	i := Info{CPU: int64(runtime.NumCPU()) * 1000, Mem: mem, Protocol: Protocol, Capabilities: []string{runtime.GOOS, runtime.GOARCH}, Lacks: map[string]string{}}
-	if err := l.Docker.Check(ctx); err != nil {
-		i.Lacks["docker"] = err.Error()
+	i := Info{CPU: int64(runtime.NumCPU()) * 1000, Mem: mem, Protocol: Protocol, Volumes: l.Command.Dirs.Volumes(), Capabilities: []string{runtime.GOOS, runtime.GOARCH}, Lacks: map[string]string{}}
+	var gpuErr error
+	var asked sync.WaitGroup
+	asked.Go(func() { i.GPUs, gpuErr = gpus(ctx) })
+	dockerErr := l.Docker.Check(ctx)
+	asked.Wait()
+	if dockerErr != nil {
+		i.Lacks["docker"] = dockerErr.Error()
 	} else {
 		i.Capabilities = append(i.Capabilities, "docker")
+	}
+	if gpuErr != nil {
+		i.Lacks["gpu"] = gpuErr.Error()
+	} else if len(i.GPUs) > 0 {
+		i.Capabilities = append(i.Capabilities, "gpu")
 	}
 	return i, ctx.Err()
 }
