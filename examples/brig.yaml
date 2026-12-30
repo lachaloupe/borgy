@@ -1,0 +1,17 @@
+# Rules (brig run --rules) for borgy's socket, as borgy.internal: the sandbox may upgrade the machine's packages, see how it goes, and nothing else.
+#
+#   brig run --default deny --socket borgy.internal="$HOME/.local/share/borgy/borgy.sock" --rules examples/brig.yaml ...
+rules:
+  - name: borgy's socket
+    when: op.kind in ["dns", "tcp"] && op.host == "borgy.internal" && op.port in [0, 80]
+  # That includes the variables that jobs were given: leave it out if some are secret.
+  - name: the jobs, and their output
+    when: op.kind == "http" && op.host == "borgy.internal" && op.http.method == "GET" && op.http.path.matches("^/v1/jobs(/[a-z0-9]+/logs)?$")
+    local: true
+  - name: upgrade packages, and nothing else
+    when: op.kind == "http" && op.host == "borgy.internal" && op.http.method == "POST" && op.http.path == "/v1/jobs"
+    # The keys it allows, rather than those it refuses: variables could have the command do something else.
+    allow: >
+      op.http.json.all(k, k in ["command", "cpu"]) &&
+      op.http.json.command in [["apt-get", "update"], ["apt-get", "upgrade", "--yes"]]
+    local: true

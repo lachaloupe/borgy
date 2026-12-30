@@ -1,0 +1,90 @@
+package store
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/lachaloupe/borgy/internal/job"
+)
+
+func open(t *testing.T, path string) *Store {
+	t.Helper()
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func TestJobs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db")
+	s := open(t, path)
+	ctx := t.Context()
+	now := time.UnixMilli(time.Now().UnixMilli())
+	a := job.Job{ID: "aa1", Account: "x", Owner: "y", Spec: job.Spec{Command: []string{"true"}, Env: []string{"a=b"}, CPU: 500}, State: job.Queued, Created: now}
+	b := job.Job{ID: "ab2", Spec: job.Spec{Image: "i", Mem: 5}, State: job.Running, Created: now, Started: now}
+	for _, j := range []job.Job{a, b} {
+		if err := s.Add(ctx, j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Add(ctx, a); err == nil {
+		t.Error("the same job twice")
+	}
+	b.State, b.Stop, b.ExitCode, b.Error, b.Ended, b.Remains = job.Stopped, true, 143, "why", now, true
+	if err := s.Update(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	cluster := s.Cluster
+	s.Close()
+
+	s = open(t, path)
+	if s.Cluster != cluster || len(cluster) != 16 {
+		t.Errorf("cluster %q, then %q", cluster, s.Cluster)
+	}
+	if all, err := s.All(ctx); err != nil || !reflect.DeepEqual(all, []job.Job{a, b}) {
+		t.Errorf("all: got %+v, %v", all, err)
+	}
+	if active, err := s.Active(ctx); err != nil || !reflect.DeepEqual(active, []job.Job{a}) {
+		t.Errorf("active: got %+v, %v", active, err)
+	}
+	if left, err := s.Remaining(ctx); err != nil || !reflect.DeepEqual(left, []job.Job{b}) {
+		t.Errorf("remaining: got %+v, %v", left, err)
+	}
+	if j, err := s.Get(ctx, "ab"); err != nil || j.ID != "ab2" {
+		t.Errorf("get: got %+v, %v", j, err)
+	}
+	for _, id := range []string{"", "%", "a%", "c", "ab23"} {
+		if _, err := s.Get(ctx, id); !errors.Is(err, ErrNotFound) {
+			t.Errorf("get %q: got %v", id, err)
+		}
+	}
+	if _, err := s.Get(ctx, "a"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("get two: got %v", err)
+	}
+}
+
+func TestPrivate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db")
+	open(t, path)
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("got %v, %v", info.Mode(), err)
+	}
+}
+
+func TestNewer(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db")
+	s := open(t, path)
+	if _, err := s.db.Exec("PRAGMA user_version = 1000"); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if _, err := Open(path); err == nil {
+		t.Error("opened a newer database")
+	}
+}

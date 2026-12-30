@@ -77,8 +77,13 @@ e2e-build:
 	rm -rf cov/e2e && mkdir -p cov/e2e
 	$(GO) go build $(COVER) -o bin/cover/ ./cmd/...
 
+# docker.sh runs jobs in the host's Docker.
+DOCKER_SOCKET ?= /var/run/docker.sock
+run/e2e/docker.sh: E2E_IMAGE = docker:29-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439
+run/e2e/docker.sh: E2E_FLAGS = --group-add $(shell stat -c %g $(DOCKER_SOCKET)) -v $(DOCKER_SOCKET):/var/run/docker.sock --entrypoint ""
+
 $(RUNS): run/%: e2e-build
-	@docker run --rm --init --user $(shell id -u):$(shell id -g) -e HOME=/tmp/home \
+	@docker run --rm --init --user $(shell id -u):$(shell id -g) -e HOME=/tmp/home $(E2E_FLAGS) \
 		-v $(CURDIR)/bin/cover/borgy:/usr/local/bin/borgy:ro -v $(CURDIR)/e2e:/e2e:ro \
 		-v $(CURDIR)/cov/e2e:/cov -e GOCOVERDIR=/cov \
 		$(E2E_IMAGE) timeout -s KILL 120 /$*

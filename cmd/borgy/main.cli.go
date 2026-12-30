@@ -4,10 +4,16 @@ package main
 
 import (
 	"context"
+	"encoding"
 	"errors"
 
 	"github.com/lachaloupe/cli"
 )
+
+// BorgyArgsFrom returns the parsed BorgyArgs of the /borgy command.
+func BorgyArgsFrom(ctx context.Context) BorgyArgs {
+	return ctx.Value(cli.Args("/borgy")).(BorgyArgs)
+}
 
 func init() {
 	CLI.Register(invokeCLI)
@@ -15,17 +21,359 @@ func init() {
 
 func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 	root := cli.Command{
-		Path: "/",
+		Name: "borgy",
+		Path: "/borgy",
 		Help: "Runs jobs on a virtual cluster of any machines.",
 		Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+			s := BorgyArgs{}
 
-			ctx = context.WithValue(ctx, cli.Parent{}, "/")
+			if p := cmd.Args[0]; p.Value != nil {
+				s.Home = p.Value.(string)
+			}
+
+			if err := (Borgy)(ctx, s); err != nil {
+				return ctx, err
+			}
+
+			ctx = context.WithValue(ctx, cli.Parent{}, "/borgy")
+			ctx = context.WithValue(ctx, cli.Args("/borgy"), s)
 			return ctx, nil
+		},
+		Args: []*cli.Arg{
+			{
+				Name: "home",
+				Type: "string",
+				Help: "Directory of the cluster on this machine: its state, and its jobs' output.",
+				Defaults: []string{
+					"$BORGY_HOME",
+					"$XDG_DATA_HOME/borgy",
+					"$HOME/.local/share/borgy",
+				},
+				DefaultsOptional: []bool{true, true, false},
+			},
 		},
 		Commands: []*cli.Command{
 			{
+				Name: "job",
+				Path: "/borgy/job",
+				Help: "Runs jobs, and shows them.",
+				Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+
+					ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/job")
+					return ctx, nil
+				},
+				Commands: []*cli.Command{
+					{
+						Name: "run",
+						Path: "/borgy/job/run",
+						Help: "Runs a job, shows its output, and ends with its exit code.\nThe job goes on if borgy is interrupted.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := JobArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.Command = p.Value.([]string)
+							}
+
+							if p := cmd.Args[1]; p.Value != nil {
+								s.Image = p.Value.(string)
+							}
+
+							if p := cmd.Args[2]; p.Value != nil {
+								s.Env = p.Value.([]string)
+							}
+
+							if p := cmd.Args[3]; p.Value != nil {
+								s.Dir = p.Value.(string)
+							}
+
+							if p := cmd.Args[4]; p.Value != nil {
+								s.CPU = p.Value.(float64)
+							}
+
+							if p := cmd.Args[5]; p.Value != nil {
+								s.Mem = p.Value.(Size)
+							}
+
+							if err := (RunJobRun)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/job/run")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/job/run"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name:       "command",
+								Type:       "[]string",
+								Help:       "Command to run, and its arguments: the flags after it are its own.",
+								Positional: -1,
+								Rest:       true,
+							},
+							{
+								Name:    "image",
+								Type:    "string",
+								Aliases: []string{"i"},
+								Help:    "Container image to run the command in, with Docker, instead of on the machine itself; without a command, it runs the image's own.",
+							},
+							{
+								Name:    "env",
+								Type:    "[]string",
+								Aliases: []string{"e"},
+								Help:    "Variables for the command: NAME=VALUE, or NAME for the value it has here.",
+							},
+							{
+								Name:    "dir",
+								Type:    "string",
+								Aliases: []string{"w"},
+								Help:    "Directory to run the command in: this one by default, or the image's own.",
+							},
+							{
+								Name: "cpu",
+								Type: "float64",
+								Help: "CPUs it needs, such as 0.5 or 4: it waits for them, and with an image can't use more.",
+								Defaults: []string{
+									"1",
+								},
+							},
+							{
+								Name: "mem",
+								Type: "Size",
+								Parse: func(s string) (any, error) {
+									var v Size
+									err := any(&v).(encoding.TextUnmarshaler).UnmarshalText([]byte(s))
+									return v, err
+								},
+								Help: "Memory it needs, such as 512M or 4G: it waits for it, and with an image can't use more.",
+							},
+						},
+					},
+					{
+						Name: "submit",
+						Path: "/borgy/job/submit",
+						Help: "Submits a job, and prints its ID.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := JobArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.Command = p.Value.([]string)
+							}
+
+							if p := cmd.Args[1]; p.Value != nil {
+								s.Image = p.Value.(string)
+							}
+
+							if p := cmd.Args[2]; p.Value != nil {
+								s.Env = p.Value.([]string)
+							}
+
+							if p := cmd.Args[3]; p.Value != nil {
+								s.Dir = p.Value.(string)
+							}
+
+							if p := cmd.Args[4]; p.Value != nil {
+								s.CPU = p.Value.(float64)
+							}
+
+							if p := cmd.Args[5]; p.Value != nil {
+								s.Mem = p.Value.(Size)
+							}
+
+							if err := (RunJobSubmit)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/job/submit")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/job/submit"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name:       "command",
+								Type:       "[]string",
+								Help:       "Command to run, and its arguments: the flags after it are its own.",
+								Positional: -1,
+								Rest:       true,
+							},
+							{
+								Name:    "image",
+								Type:    "string",
+								Aliases: []string{"i"},
+								Help:    "Container image to run the command in, with Docker, instead of on the machine itself; without a command, it runs the image's own.",
+							},
+							{
+								Name:    "env",
+								Type:    "[]string",
+								Aliases: []string{"e"},
+								Help:    "Variables for the command: NAME=VALUE, or NAME for the value it has here.",
+							},
+							{
+								Name:    "dir",
+								Type:    "string",
+								Aliases: []string{"w"},
+								Help:    "Directory to run the command in: this one by default, or the image's own.",
+							},
+							{
+								Name: "cpu",
+								Type: "float64",
+								Help: "CPUs it needs, such as 0.5 or 4: it waits for them, and with an image can't use more.",
+								Defaults: []string{
+									"1",
+								},
+							},
+							{
+								Name: "mem",
+								Type: "Size",
+								Parse: func(s string) (any, error) {
+									var v Size
+									err := any(&v).(encoding.TextUnmarshaler).UnmarshalText([]byte(s))
+									return v, err
+								},
+								Help: "Memory it needs, such as 512M or 4G: it waits for it, and with an image can't use more.",
+							},
+						},
+					},
+					{
+						Name: "list",
+						Path: "/borgy/job/list",
+						Help: "Lists the jobs that run or wait.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := JobListArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.All = p.Value.(bool)
+							}
+
+							if err := (RunJobList)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/job/list")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/job/list"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name:    "all",
+								Type:    "bool",
+								Aliases: []string{"a"},
+								Help:    "Show the jobs that ended too.",
+							},
+						},
+					},
+					{
+						Name: "logs",
+						Path: "/borgy/job/logs",
+						Help: "Shows a job's output.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := JobLogsArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.ID = p.Value.(string)
+							}
+
+							if p := cmd.Args[1]; p.Value != nil {
+								s.Follow = p.Value.(bool)
+							}
+
+							if err := (RunJobLogs)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/job/logs")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/job/logs"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name:       "id",
+								Type:       "string",
+								Help:       "Job, by its ID or the start of it.",
+								Required:   true,
+								Positional: 1,
+							},
+							{
+								Name:    "follow",
+								Type:    "bool",
+								Aliases: []string{"f"},
+								Help:    "Show what comes too, until the job ends.",
+							},
+						},
+					},
+					{
+						Name: "stop",
+						Path: "/borgy/job/stop",
+						Help: "Stops jobs, and waits for them to end: one that doesn't within 10 seconds is killed.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := JobStopArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.IDs = p.Value.([]string)
+							}
+
+							if err := (RunJobStop)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/job/stop")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/job/stop"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name:       "ids",
+								Type:       "[]string",
+								Help:       "Jobs, by their IDs or the start of them.",
+								Required:   true,
+								Positional: -1,
+							},
+						},
+					},
+				},
+			},
+			{
+				Name: "daemon",
+				Path: "/borgy/daemon",
+				Help: "Runs borgy in the background, which the other commands start if it doesn't run.",
+				Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+
+					ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/daemon")
+					return ctx, nil
+				},
+				Commands: []*cli.Command{
+					{
+						Name: "run",
+						Path: "/borgy/daemon/run",
+						Help: "Runs borgy in the foreground, until it is interrupted: the jobs go on without it.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+
+							if err := (RunDaemonRun)(ctx); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/daemon/run")
+							return ctx, nil
+						},
+					},
+					{
+						Name: "stop",
+						Path: "/borgy/daemon/stop",
+						Help: "Stops borgy: the jobs go on without it, and the next command starts it again.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+
+							if err := (RunDaemonStop)(ctx); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/daemon/stop")
+							return ctx, nil
+						},
+					},
+				},
+			},
+			{
 				Name: "version",
-				Path: "/version",
+				Path: "/borgy/version",
 				Help: "Prints borgy's version.",
 				Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
 
@@ -33,7 +381,7 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 						return ctx, err
 					}
 
-					ctx = context.WithValue(ctx, cli.Parent{}, "/version")
+					ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/version")
 					return ctx, nil
 				},
 			},

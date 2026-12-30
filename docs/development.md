@@ -12,3 +12,15 @@ make generate      # after changing a command's arguments
 ```
 
 The CLI is built with [lachaloupe/cli](https://github.com/lachaloupe/cli): each command's flags come from its handler's argument struct, and `cligen` writes `cmd/borgy/main.cli.go` from it.
+
+`make e2e` needs the host's Docker socket for `e2e/docker.sh`, which runs jobs in the host's Docker.
+
+## Layout
+
+- `cmd/borgy`: the CLI, which starts a leader if there is none.
+- `internal/job`: what a job is.
+- `internal/api`: how the CLI and the leader talk.
+- `internal/leader`: decides when jobs run, and follows them.
+- `internal/runner`: runs jobs, in a way that they outlive the leader.
+- `internal/store`: keeps the state in SQLite.
+- `e2e/`: end-to-end checks, run by `make e2e`.

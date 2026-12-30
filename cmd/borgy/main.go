@@ -4,20 +4,51 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 
+	"github.com/lachaloupe/borgy/internal/runner"
 	"github.com/lachaloupe/cli"
 )
 
 //go:generate go tool cligen
 
+// BorgyArgs are the flags of every command.
+type BorgyArgs struct {
+	// Directory of the cluster on this machine: its state, and its jobs' output.
+	//cli:default?=$BORGY_HOME
+	//cli:default?=$XDG_DATA_HOME/borgy
+	//cli:default=$HOME/.local/share/borgy
+	Home string
+}
+
+// Borgy runs jobs on a virtual cluster of any machines.
+func Borgy(context.Context, BorgyArgs) error { return nil }
+
 var CLI = cli.Command{
-	Help: "Runs jobs on a virtual cluster of any machines.",
+	Name:    "borgy",
+	Help:    "Runs jobs on a virtual cluster of any machines.",
+	Handler: Borgy,
 	Commands: []*cli.Command{
+		{Name: "job", Help: "Runs jobs, and shows them.", Commands: []*cli.Command{
+			{Name: "run", Handler: RunJobRun},
+			{Name: "submit", Handler: RunJobSubmit},
+			{Name: "list", Handler: RunJobList},
+			{Name: "logs", Handler: RunJobLogs},
+			{Name: "stop", Handler: RunJobStop},
+		}},
+		{Name: "daemon", Help: "Runs borgy in the background, which the other commands start if it doesn't run.", Commands: []*cli.Command{
+			{Name: "run", Handler: RunDaemonRun},
+			{Name: "stop", Handler: RunDaemonStop},
+		}},
 		{Name: "version", Handler: RunVersion},
 	},
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == runner.ShimCommand {
+		runner.Shim(os.Args[2:])
+		return
+	}
 	CLI.Main()
 }
 
