@@ -26,6 +26,7 @@ import (
 	"github.com/lachaloupe/borgy/internal/identity"
 	"github.com/lachaloupe/borgy/internal/job"
 	"github.com/lachaloupe/borgy/internal/runner"
+	"github.com/lachaloupe/borgy/internal/stream"
 )
 
 // Files of a machine's directory.
@@ -53,6 +54,13 @@ var HTTP2 = &http.HTTP2Config{
 	SendPingTimeout:             dead,
 	PingTimeout:                 dead,
 	WriteByteTimeout:            2 * dead,
+}
+
+// received is HTTP2 for the worker: a job that doesn't read what is sent to it holds up to 1 MB, and must leave room for the leader's other requests.
+func received() *http.HTTP2Config {
+	c := *HTTP2
+	c.MaxReceiveBufferPerStream, c.MaxReceiveBufferPerConnection = 1<<20, 1<<30
+	return &c
 }
 
 // Protocols are HTTP/2 only, as is.
@@ -243,7 +251,7 @@ func (w *worker) connect(ctx context.Context) error {
 	w.set(api.Online, name, "")
 	slog.Info("connected", "leader", w.config.Address, "name", name)
 	ln := newOnce(&buffered{conn, in})
-	err = api.Serve(ctx, ln, &http.Server{Handler: Handler(r, r.Command.Dirs), Protocols: Protocols(), HTTP2: HTTP2})
+	err = api.Serve(ctx, ln, &http.Server{Handler: Handler(r, r.Command.Dirs), Protocols: Protocols(), HTTP2: received()})
 	if err == nil || errors.Is(err, net.ErrClosed) {
 		err = errors.New("the connection ended")
 	}
@@ -255,6 +263,16 @@ type outputParams struct {
 	Stdout int64   `json:"stdout"`
 	Stderr int64   `json:"stderr"`
 	Follow bool    `json:"follow"`
+}
+
+type execParams struct {
+	Job  job.Job     `json:"job"`
+	Exec stream.Exec `json:"exec"`
+}
+
+type dialParams struct {
+	Job  job.Job `json:"job"`
+	Port int     `json:"port"`
 }
 
 // Runner is what a worker runs jobs with.
@@ -291,6 +309,14 @@ func Handler(r Runner, dirs runner.Dirs) http.Handler {
 	handle("collect", only(r.Collect))
 	handle("remove", only(func(ctx context.Context, j job.Job) error { return errors.Join(r.Remove(ctx, j), dirs.Clear(j)) }))
 	mux.HandleFunc("POST /v1/info", api.Handle(status, func(req *http.Request) (any, error) { return r.Info(req.Context()) }))
+	mux.HandleFunc("POST /v1/exec", func(w http.ResponseWriter, req *http.Request) {
+		var p execParams
+		api.SpliceHTTP2(w, req, status, &p, func() (stream.Conn, error) { return r.Exec(req.Context(), p.Job, p.Exec) })
+	})
+	mux.HandleFunc("POST /v1/dial", func(w http.ResponseWriter, req *http.Request) {
+		var p dialParams
+		api.SpliceHTTP2(w, req, status, &p, func() (stream.Conn, error) { return r.Dial(req.Context(), p.Job, p.Port) })
+	})
 	mux.HandleFunc("POST /v1/output", func(w http.ResponseWriter, req *http.Request) {
 		var p outputParams
 		if err := api.Body(req, &p); err != nil {

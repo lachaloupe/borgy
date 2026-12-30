@@ -3,9 +3,11 @@ module github.com/lachaloupe/borgy
 go 1.27.5
 
 require (
+	github.com/creack/pty v1.1.24
 	github.com/lachaloupe/cli v0.3.0
 	github.com/ncruces/go-sqlite3 v0.39.1
 	golang.org/x/sys v0.51.0
+	golang.org/x/term v0.49.0
 )
 
 require (

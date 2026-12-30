@@ -12,6 +12,7 @@ import (
 	"github.com/lachaloupe/borgy/internal/job"
 	"github.com/lachaloupe/borgy/internal/runner"
 	"github.com/lachaloupe/borgy/internal/store"
+	"github.com/lachaloupe/borgy/internal/stream"
 )
 
 // status is that of an error that doesn't say.
@@ -52,6 +53,19 @@ func (l *Leader) handler() http.Handler {
 		return j, err
 	})
 	mux.HandleFunc("GET /v1/jobs/{id}/logs", l.logs)
+	mux.HandleFunc("POST /v1/jobs/{id}/exec", func(w http.ResponseWriter, r *http.Request) {
+		enter(l, w, r, func(e stream.Exec, on runner.Runner, j job.Job) (stream.Conn, error) {
+			return on.Exec(r.Context(), j, e)
+		})
+	})
+	mux.HandleFunc("POST /v1/jobs/{id}/connect", func(w http.ResponseWriter, r *http.Request) {
+		enter(l, w, r, func(c api.Connect, on runner.Runner, j job.Job) (stream.Conn, error) {
+			if c.Port < 1 || c.Port > 65535 {
+				return nil, api.Refuse(fmt.Errorf("%d isn't a port", c.Port))
+			}
+			return on.Dial(r.Context(), j, c.Port)
+		})
+	})
 
 	handle("GET /v1/machines", func(*http.Request) (any, error) { return l.listMachines(), nil })
 	handle("POST /v1/machines/invite", func(r *http.Request) (any, error) {
@@ -91,6 +105,27 @@ func with[P any](r *http.Request, f func(P) (any, error)) (any, error) {
 		return nil, err
 	}
 	return f(p)
+}
+
+// enter answers with a connection into a job that runs, which open makes from the request's body.
+func enter[P any](l *Leader, w http.ResponseWriter, r *http.Request, open func(P, runner.Runner, job.Job) (stream.Conn, error)) {
+	api.Splice(w, r, status, func() (stream.Conn, error) {
+		var p P
+		if err := api.Body(r, &p); err != nil {
+			return nil, err
+		}
+		j, e, err := l.find(r.Context(), r.PathValue("id"))
+		if err != nil {
+			return nil, err
+		}
+		if j.State != job.Running {
+			return nil, api.Error{Status: http.StatusConflict, Message: fmt.Sprintf("job %s doesn't run: it is %s", j.ID, j.State)}
+		}
+		l.mu.Lock()
+		m := e.machine
+		l.mu.Unlock()
+		return open(p, l.runnerOf(m), j)
+	})
 }
 
 // query reads one of a request's parameters, if it is there.

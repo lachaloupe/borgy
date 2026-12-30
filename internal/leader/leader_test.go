@@ -3,7 +3,10 @@ package leader
 import (
 	"context"
 	"errors"
+	"io"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -13,6 +16,7 @@ import (
 	"github.com/lachaloupe/borgy/internal/release"
 	"github.com/lachaloupe/borgy/internal/runner"
 	"github.com/lachaloupe/borgy/internal/store"
+	"github.com/lachaloupe/borgy/internal/stream"
 )
 
 // fake is a runner whose jobs end when the test says.
@@ -23,7 +27,9 @@ type fake struct {
 	// down has it not answer, start has jobs fail to start, and crash has them leave nothing.
 	down, crash bool
 	start       error
-	info        runner.Info
+	// enter has Exec and Dial fail.
+	enter error
+	info  runner.Info
 }
 
 // newFake runs jobs on a machine with 4 CPUs and 100 bytes of memory.
@@ -94,6 +100,36 @@ func (f *fake) Remove(_ context.Context, j job.Job) error {
 	}
 	delete(f.jobs, j.ID)
 	return nil
+}
+
+// Exec and Dial return a connection that says the command or the port, then what it gets.
+func (f *fake) Exec(_ context.Context, _ job.Job, e stream.Exec) (stream.Conn, error) {
+	return f.echo(strings.Join(e.Command, " "))
+}
+
+func (f *fake) Dial(_ context.Context, _ job.Job, port int) (stream.Conn, error) {
+	return f.echo(strconv.Itoa(port))
+}
+
+func (f *fake) fail(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.enter = err
+}
+
+func (f *fake) echo(first string) (stream.Conn, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.enter != nil {
+		return nil, f.enter
+	}
+	theirs, ours := stream.Pipe()
+	go func() {
+		io.WriteString(ours, first+":")
+		io.Copy(ours, ours)
+		ours.Close()
+	}()
+	return theirs, nil
 }
 
 // lead starts a leader.

@@ -6,6 +6,8 @@
 //	GET  /v1/jobs/{id}        for the job.Job
 //	GET  /v1/jobs/{id}/logs   ?follow=true&stdout=0&stderr=0, for some Output, one per line
 //	POST /v1/jobs/everywhere  a job.Spec, for a job.Job on each machine that could run it
+//	POST /v1/jobs/{id}/exec     a stream.Exec, for a connection to a command in the job (see Open)
+//	POST /v1/jobs/{id}/connect  a Connect, for a connection to one of its ports
 //
 //	GET  /v1/machines                      for some Machine
 //	POST /v1/machines/invite               an Invite, for an Invited
@@ -40,6 +42,7 @@ import (
 
 	"github.com/lachaloupe/borgy/internal/job"
 	"github.com/lachaloupe/borgy/internal/runner"
+	"github.com/lachaloupe/borgy/internal/stream"
 )
 
 // Error is the other side's answer that it can't, as opposed to a connection that fails.
@@ -64,6 +67,11 @@ type Output struct {
 	Job   *job.Job `json:"job,omitempty"`
 	End   bool     `json:"end,omitempty"`
 	Error string   `json:"error,omitempty"`
+}
+
+// Connect asks for a connection to one of a job's ports.
+type Connect struct {
+	Port int `json:"port"`
 }
 
 // Machine is a machine that runs jobs, or asks to.
@@ -166,18 +174,21 @@ type Worker struct {
 }
 
 // Client asks a leader.
-type Client struct{ http http.Client }
+type Client struct {
+	http http.Client
+	dial func(context.Context) (net.Conn, error)
+}
 
 // NewClient returns a client that calls dial for each request, and returns its errors as they are.
 func NewClient(dial func(context.Context) (net.Conn, error)) *Client {
 	return &Client{http.Client{Transport: &http.Transport{
 		DialContext:       func(ctx context.Context, _, _ string) (net.Conn, error) { return dial(ctx) },
 		DisableKeepAlives: true,
-	}}}
+	}}, dial}
 }
 
 // NewClientOn returns a client that uses t.
-func NewClientOn(t http.RoundTripper) *Client { return &Client{http.Client{Transport: t}} }
+func NewClientOn(t http.RoundTripper) *Client { return &Client{http: http.Client{Transport: t}} }
 
 // Submit submits a job.
 func (c *Client) Submit(ctx context.Context, spec job.Spec) (j job.Job, err error) {
@@ -257,6 +268,24 @@ func (c *Client) Get(ctx context.Context, id string) (j job.Job, err error) {
 		return j, err
 	}
 	return j, c.Call(ctx, "GET", path, nil, &j)
+}
+
+// Exec runs a command in a job, and returns a connection to it, in stream's Input and Output.
+func (c *Client) Exec(ctx context.Context, id string, e stream.Exec) (stream.Conn, error) {
+	path, err := jobPath(id)
+	if err != nil {
+		return nil, err
+	}
+	return c.Open(ctx, path+"/exec", e)
+}
+
+// Connect connects to one of a job's ports.
+func (c *Client) Connect(ctx context.Context, id string, port int) (stream.Conn, error) {
+	path, err := jobPath(id)
+	if err != nil {
+		return nil, err
+	}
+	return c.Open(ctx, path+"/connect", Connect{port})
 }
 
 // Stop stops a job, and returns it once it ended.

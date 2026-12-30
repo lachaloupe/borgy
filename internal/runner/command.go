@@ -159,11 +159,3 @@ func (c *Command) Collect(context.Context, job.Job) error { return nil }
 
 // Remove has nothing to do: nothing is left of a command that ended.
 func (c *Command) Remove(context.Context, job.Job) error { return nil }
-
-// exitCode is how a process ended, as a shell says it.
-func exitCode(s *os.ProcessState) int {
-	if w, ok := s.Sys().(syscall.WaitStatus); ok && w.Signaled() {
-		return 128 + int(w.Signal())
-	}
-	return s.ExitCode()
-}

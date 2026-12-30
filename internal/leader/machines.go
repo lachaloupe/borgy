@@ -27,6 +27,7 @@ import (
 	"github.com/lachaloupe/borgy/internal/release"
 	"github.com/lachaloupe/borgy/internal/runner"
 	"github.com/lachaloupe/borgy/internal/store"
+	"github.com/lachaloupe/borgy/internal/stream"
 	"github.com/lachaloupe/borgy/internal/worker"
 )
 
@@ -67,6 +68,14 @@ func (offline) Status(context.Context, job.Job) (runner.Status, error) {
 }
 
 func (offline) Remove(context.Context, job.Job) error { return errOffline }
+
+func (offline) Exec(context.Context, job.Job, stream.Exec) (stream.Conn, error) {
+	return nil, errOffline
+}
+func (offline) Dial(context.Context, job.Job, int) (stream.Conn, error) { return nil, errOffline }
+
+func (gone) Exec(context.Context, job.Job, stream.Exec) (stream.Conn, error) { return nil, errOffline }
+func (gone) Dial(context.Context, job.Job, int) (stream.Conn, error)         { return nil, errOffline }
 
 func (gone) Status(context.Context, job.Job) (runner.Status, error) {
 	return runner.Status{Phase: runner.Lost, Error: "its machine was removed"}, nil

@@ -428,6 +428,86 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 							},
 						},
 					},
+					{
+						Name: "exec",
+						Path: "/borgy/job/exec",
+						Help: "Runs a command in a job that runs: in its container, or its directory, with its variables.\nIt gets this command's input, and a terminal if this command has one, and ends with the job.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := JobExecArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.ID = p.Value.(string)
+							}
+
+							if p := cmd.Args[1]; p.Value != nil {
+								s.Command = p.Value.([]string)
+							}
+
+							if err := (RunJobExec)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/job/exec")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/job/exec"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name:       "id",
+								Type:       "string",
+								Help:       "Job, by its ID or the start of it.",
+								Required:   true,
+								Positional: 1,
+							},
+							{
+								Name:       "command",
+								Type:       "[]string",
+								Help:       "Command to run, and its arguments: a shell by default.",
+								Positional: -1,
+								Rest:       true,
+							},
+						},
+					},
+					{
+						Name: "port-forward",
+						Path: "/borgy/job/port-forward",
+						Help: "RunJobPortForward has ports of this machine, which only it can reach, lead to a job's, until it is interrupted or the job ends.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := JobPortForwardArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.ID = p.Value.(string)
+							}
+
+							if p := cmd.Args[1]; p.Value != nil {
+								s.Ports = p.Value.([]string)
+							}
+
+							if err := (RunJobPortForward)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/job/port-forward")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/job/port-forward"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name:       "id",
+								Type:       "string",
+								Help:       "Job, by its ID or the start of it.",
+								Required:   true,
+								Positional: 1,
+							},
+							{
+								Name:       "ports",
+								Type:       "[]string",
+								Help:       "Ports of the job: 80 for the same here, 8080:80 for 8080 here, or :80 for any that is free here.",
+								Required:   true,
+								Positional: -1,
+							},
+						},
+					},
 				},
 			},
 			{

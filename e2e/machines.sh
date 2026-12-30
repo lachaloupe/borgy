@@ -150,6 +150,21 @@ main() {
 	wait
 	until_ok listed '^server online'
 	has 'long over' 'output for longer than a request may take' $pi borgy job run sh -c 'sleep 12; echo long over'
+	# Into a job on another machine.
+	id=$($pi borgy job submit --on server sh -c 'busybox nc -ll -p 8123 -e cat & busybox nc -l -p 8124 -e sleep 1000')
+	until_ok sh -c "$leader borgy job list | grep '$id *running'"
+	has server 'a command in it' $pi borgy job exec "$id" hostname
+	ok 'as many bytes both ways' $pi sh -c "head -c 5000000 /dev/urandom >/tmp/in; [ \"\$(borgy job exec $id cat </tmp/in | cksum)\" = \"\$(cksum </tmp/in)\" ]"
+	has '/dev/pts/' 'a terminal' $pi script -qec "stty rows 33 cols 44; borgy job exec $id sh -c 'tty; stty size'" /dev/null
+	has '33 44' 'its size' $pi script -qec "stty rows 33 cols 44; borgy job exec $id stty size" /dev/null
+	has '55 66' 'and its new size' $pi script -qec "stty rows 33 cols 44; (sleep 1; stty rows 55 cols 66 </dev/tty) & borgy job exec $id sh -c 'sleep 2; stty size'" /dev/null
+	has 'hello 5' 'a shell in it' $pi sh -c "(sleep 1; echo 'echo hello \$((2 + 3))'; sleep 1; echo exit) | script -qec 'borgy job exec $id' /dev/null"
+	docker exec --detach "$net-pi" borgy job port-forward "$id" 8123 8124
+	has hello 'a port of it' sh -c "$pi sh -c 'for i in 1 2 3 4 5 6 7 8 9; do echo hello | busybox nc -w 5 127.0.0.1 8123 && break; sleep 0.2; done'"
+	docker exec --detach "$net-pi" sh -c 'busybox nc 127.0.0.1 8124 </dev/zero'
+	sleep 1
+	has server 'one that reads nothing leaves room for others' $pi timeout 10 borgy job exec "$id" hostname
+	$leader borgy job stop "$id" >/dev/null
 	forever=$($pi borgy job submit sleep 1000)
 	$pi timeout 60 borgy job logs --follow "$forever" >/dev/null 2>/tmp/borgy-e2e-cut &
 	cut=$!

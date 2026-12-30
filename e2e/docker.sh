@@ -38,6 +38,20 @@ until_ok sh -c "borgy job list | grep running"
 docker container rm --force "borgy-$id" >/dev/null
 until_ok sh -c "borgy job list --all | grep '$id *\(lost\|failed\)'"
 
+id=$(borgy job submit -i $image -e x=1 -w /usr nc -lk -p 80 -e cat)
+until_ok sh -c "borgy job list | grep '$id *running'"
+has '1 /usr ID=alpine' 'exec, in the container' borgy job exec "$id" sh -c 'echo $x $(pwd) $(grep ^ID= /etc/os-release)'
+borgy job exec "$id" sh -c 'cat; echo err >&2; exit 7' >/tmp/out 2>/tmp/err </etc/passwd
+ok 'its exit code' [ $? -eq 7 ]
+ok 'its input and output' [ "$(cat /tmp/out /tmp/err)" = "$(cat /etc/passwd; echo err)" ]
+has 'uid=' 'a shell' sh -c "echo id | borgy job exec $id"
+has '33 44 vt100' 'a terminal' docker exec --tty --env BORGY_HOME --env TERM=vt100 "$(hostname)" sh -c "stty rows 33 cols 44; borgy job exec $id sh -c 'stty size; echo \$TERM'"
+borgy job port-forward "$id" 18080:80 >/tmp/forward 2>&1 &
+until_ok grep 'leads to port 80' /tmp/forward
+has hello 'a port' sh -c 'echo hello | nc -w 5 127.0.0.1 18080'
+borgy job stop "$id" >/dev/null
+until_ok sh -c "! docker container inspect borgy-$id"
+
 # The leader ends as soon as a job does: it leaves no container of this cluster's.
 id=$(borgy job submit -i $image sleep 60)
 until_ok sh -c "borgy job list | grep '$id *running'"

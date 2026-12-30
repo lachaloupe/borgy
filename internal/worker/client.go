@@ -9,6 +9,7 @@ import (
 	"github.com/lachaloupe/borgy/internal/api"
 	"github.com/lachaloupe/borgy/internal/job"
 	"github.com/lachaloupe/borgy/internal/runner"
+	"github.com/lachaloupe/borgy/internal/stream"
 )
 
 // Client is a leader's side of a worker: it runs jobs there, and copies their output here as it comes.
@@ -87,6 +88,18 @@ func (c *Client) Collect(ctx context.Context, j job.Job) error {
 
 // Remove removes all that the machine has of the job, as its output is here.
 func (c *Client) Remove(ctx context.Context, j job.Job) error { return c.call(ctx, "remove", j, nil) }
+
+// Exec runs a command in a job there.
+func (c *Client) Exec(ctx context.Context, j job.Job, e stream.Exec) (stream.Conn, error) {
+	conn, err := c.api.OpenHTTP2(ctx, "/v1/exec", execParams{j, e})
+	return conn, problem(ctx, err)
+}
+
+// Dial connects to a port of a job there.
+func (c *Client) Dial(ctx context.Context, j job.Job, port int) (stream.Conn, error) {
+	conn, err := c.api.OpenHTTP2(ctx, "/v1/dial", dialParams{j, port})
+	return conn, problem(ctx, err)
+}
 
 func (c *Client) output(ctx context.Context, j job.Job, follow bool) error {
 	files, err := c.dirs.Append(j)

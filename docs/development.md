@@ -23,6 +23,7 @@ The CLI is built with [lachaloupe/cli](https://github.com/lachaloupe/cli): each 
 - `internal/job`: what a job is.
 - `internal/api`: how the CLI and the leader talk.
 - `internal/leader`: decides when and where jobs run, and follows them.
+- `internal/stream`: connections to what runs in a job.
 - `internal/worker`: runs jobs for a leader on another machine.
 - `internal/identity`: a machine's key.
 - `internal/release`: the borgy of other systems, from its release.

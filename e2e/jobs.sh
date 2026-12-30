@@ -61,6 +61,47 @@ until_ok sh -c "borgy job logs $id | grep ready"
 has "$id stopped" 'stop a job that ignores it' borgy job stop "$id"
 has "$id stopped 137" 'it is killed' sh -c "borgy job list --all | tr -s ' '"
 
+# Commands in a job, and its ports.
+id=$(borgy job submit -e x=1 -w /usr sh -c 'nc -lk -p 8123 -e cat')
+until_ok sh -c "borgy job list | grep running"
+has '1 /usr' 'exec, with its variables and directory' borgy job exec "$id" sh -c 'echo $x $(pwd)'
+borgy job exec "$id" sh -c 'echo out; echo err >&2; exit 7' >/tmp/out 2>/tmp/err </dev/null
+ok 'the exit code' [ $? -eq 7 ]
+ok 'the output' [ "$(cat /tmp/out /tmp/err)" = "$(printf 'out\nerr')" ]
+refused 'not found' 'a command that is not there' borgy job exec "$id" nonsense
+head -c 5000000 /dev/urandom >/tmp/in
+ok 'its input' [ "$(borgy job exec "$id" cat </tmp/in | cksum)" = "$(cksum </tmp/in)" ]
+ok 'an input that it does not read' sh -c "yes | borgy job exec $id true"
+has 'uid=' 'a shell' sh -c "echo id | borgy job exec $id"
+ok 'the same umask' [ "$(borgy job exec "$id" sh -c umask </dev/null)" = 0022 ]
+ok 'what it leaves running ends' timeout 10 borgy job exec "$id" sh -c 'sleep 4321 &'
+refused '' '  and is not there' pgrep -f '^sleep 4321'
+borgy job exec "$id" sleep 4322 </dev/null &
+until_ok pgrep -f '^sleep 4322'
+kill -9 $!
+until_ok sh -c "! pgrep -f '^sleep 4322'"
+borgy job port-forward "$id" 18123:8123 >/tmp/forward 2>&1 &
+forward=$!
+until_ok grep 'leads to port 8123' /tmp/forward
+has hello 'a port' sh -c 'echo hello | nc -w 5 127.0.0.1 18123'
+ok 'all that goes through it' [ "$(nc -w 5 127.0.0.1 18123 </tmp/in | cksum)" = "$(cksum </tmp/in)" ]
+refused "isn't a port" 'no port' borgy job port-forward "$id" x
+borgy job port-forward "$id" 18124:1 >/tmp/none 2>&1 &
+none=$!
+until_ok grep 'leads to port 1' /tmp/none
+nc -w 5 127.0.0.1 18124 </dev/null
+until_ok grep 'refused' /tmp/none
+borgy job exec "$id" sleep 4323 </dev/null &
+until_ok pgrep -f '^sleep 4323'
+borgy job stop "$id" >/dev/null
+wait $forward
+ok 'they end with the job' [ $? -eq 1 ]
+has 'ended: it stopped' '  and say so' cat /tmp/forward
+wait $none
+until_ok sh -c "! pgrep -f '^sleep 4323'"
+refused "doesn't run: it is stopped" 'exec in a job that ended' borgy job exec "$id" true
+refused "doesn't run: it is stopped" 'a port of it' borgy job port-forward "$id" 80
+
 ok 'only for its user' [ "$(stat -c %a "$HOME/.local/share/borgy")" = 700 ]
 ok 'the same umask' [ "$(umask 022; borgy job run sh -c umask)" = 0022 ]
 ok 'stop the leader' borgy daemon stop

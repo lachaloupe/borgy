@@ -39,6 +39,8 @@ var CLI = cli.Command{
 			{Name: "list", Handler: RunJobList},
 			{Name: "logs", Handler: RunJobLogs},
 			{Name: "stop", Handler: RunJobStop},
+			{Name: "exec", Handler: RunJobExec},
+			{Name: "port-forward", Handler: RunJobPortForward},
 		}},
 		{Name: "machine", Help: "Adds machines that run jobs, and shows them.", Commands: []*cli.Command{
 			{Name: "add", Handler: RunMachineAdd},

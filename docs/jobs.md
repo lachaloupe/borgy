@@ -29,6 +29,25 @@ Nothing needs to be set up: the first command starts a leader in the background,
 
 A command runs as you do, with all of your rights.
 
+## Inside a job that runs
+
+```sh
+borgy job exec ID                   # a shell
+borgy job exec ID ls -l             # a command, which gets this one's input, and ends with its exit code
+borgy job port-forward ID 8080:80   # 127.0.0.1:8080 here leads to the job's port 80, until Ctrl-C
+```
+
+They work the same for a job on another machine, and from [another](contexts.md): the connections that borgy has already carry them, and no port opens.
+
+With an image, the command runs in the container, and else in the job's directory; it has the job's variables, and a terminal if yours is one.
+It ends with the job, or if the connection is cut, such as when borgy restarts: unlike a job, it doesn't outlive that.
+In a container, a command without a terminal that is cut off may stay until the job ends.
+
+`borgy job port-forward ID 80` takes the same port here, and `:80` any that is free.
+The job must listen on all of its container's addresses, not only on `127.0.0.1` there.
+Without an image, the port is any of the machine's, on its `localhost`: nothing tells whose it is.
+With Docker Desktop, as on macOS, the ports of containers can't be reached yet.
+
 ## How it ends
 
 `borgy job run` that is interrupted leaves the job running, and says how to see it or stop it.

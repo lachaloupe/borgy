@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lachaloupe/borgy/internal/job"
+	"github.com/lachaloupe/borgy/internal/stream"
 )
 
 // Grace is how long a job has to end by itself once asked to stop.
@@ -57,6 +58,10 @@ type Runner interface {
 	Collect(ctx context.Context, j job.Job) error
 	// Remove removes what is left of a job that ended, but not its files.
 	Remove(ctx context.Context, j job.Job) error
+	// Exec runs a command in a job that runs, and returns a connection to it, in stream's Input and Output: it ends with ctx, or the job.
+	Exec(ctx context.Context, j job.Job, e stream.Exec) (stream.Conn, error)
+	// Dial connects to a port of a job that runs.
+	Dial(ctx context.Context, j job.Job, port int) (stream.Conn, error)
 }
 
 // Local runs jobs on this machine: images in Docker, and commands as they are.

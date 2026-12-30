@@ -29,7 +29,7 @@ BORGY_CONTEXT=home borgy job list     # for one shell, if it is exported
 ## What differs
 
 A command runs on the leader's machine unless you say otherwise, in the home directory there, or `--dir`: the current directory is the laptop's.
-borgy copies no files.
+borgy copies no files, but `borgy job port-forward` brings a job's port to the laptop.
 If the leader restarts, or the laptop sleeps, a command that shows a job's output waits for the leader for a minute, then goes on where it was.
 
 ## Who may use a cluster

@@ -67,6 +67,8 @@ They go over anything that carries bytes both ways: a Unix socket, TLS, SSH, or 
 The paths start with the version, such as `/v1/jobs`.
 Go's standard library is enough for it: no gRPC, nor code generated from schemas.
 
+A command in a job, or one of its ports, is a request that becomes a connection, and what runs in the job is in the request itself, for a proxy to check.
+
 It is also what other tools understand: a proxy such as [brig](https://github.com/lachaloupe/brig) can let an agent submit some jobs and not others, without borgy knowing of it.
 For that, a request says all of what it does in one way only: borgy refuses fields that it doesn't know, or that come twice.
 
