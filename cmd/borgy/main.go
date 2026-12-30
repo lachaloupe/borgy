@@ -42,6 +42,17 @@ var CLI = cli.Command{
 			{Name: "exec", Handler: RunJobExec},
 			{Name: "port-forward", Handler: RunJobPortForward},
 		}},
+		{Name: "service", Help: "Keeps jobs running, under a name.", Commands: []*cli.Command{
+			{Name: "run", Handler: RunServiceRun},
+			{Name: "list", Handler: RunServiceList},
+			{Name: "logs", Handler: RunServiceLogs},
+			{Name: "stop", Handler: RunServiceStop},
+			{Name: "start", Handler: RunServiceStart},
+			{Name: "restart", Handler: RunServiceRestart},
+			{Name: "remove", Handler: RunServiceRemove},
+			{Name: "exec", Handler: RunServiceExec},
+			{Name: "port-forward", Handler: RunServicePortForward},
+		}},
 		{Name: "machine", Help: "Adds machines that run jobs, and shows them.", Commands: []*cli.Command{
 			{Name: "add", Handler: RunMachineAdd},
 			{Name: "list", Handler: RunMachineList},

@@ -53,6 +53,8 @@ type machine struct {
 	freeCPU, freeMem int64
 	// busy are the GPUs that jobs have, by ID.
 	busy map[string]bool
+	// since is when it went offline, or when the leader started, if it is.
+	since time.Time
 	// removed has its jobs be lost.
 	removed bool
 }
@@ -427,7 +429,8 @@ func (l *Leader) connected(m *machine, conn net.Conn, address string) {
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		if m.runner == worker.Runner(c) {
-			m.runner, m.disconnect = nil, nil
+			m.runner, m.disconnect, m.since = nil, nil, time.Now()
+			l.machineAway()
 			log.Warn("offline")
 		}
 	})
@@ -584,7 +587,15 @@ func (l *Leader) remove(ctx context.Context, name string, force bool) error {
 		}
 		for _, e := range l.active {
 			if e.machine == m && !force {
+				if e.job.Service != "" {
+					return api.Error{Status: http.StatusConflict, Message: fmt.Sprintf("the service %s runs there: stop it first, or let its job be lost with --force", e.job.Service)}
+				}
 				return api.Error{Status: http.StatusConflict, Message: fmt.Sprintf("job %s runs there: stop it first, or let its jobs be lost with --force", e.job.ID)}
+			}
+		}
+		for _, s := range l.services {
+			if s.on(m) && !force {
+				return api.Error{Status: http.StatusConflict, Message: fmt.Sprintf("the service %s is to run there: stop it first, or let it go elsewhere with --force", s.Spec.Name)}
 			}
 		}
 		return l.store.RemoveMachine(ctx, m.Key)
@@ -595,6 +606,16 @@ func (l *Leader) remove(ctx context.Context, name string, force bool) error {
 	}
 	m.removed = true
 	l.machines = slices.DeleteFunc(l.machines, func(o *machine) bool { return o == m })
+	// Its services have to go elsewhere, if they may.
+	for _, s := range l.services {
+		s.look()
+		if s.Machine == name {
+			s.Machine = ""
+			if err := l.store.SaveService(context.WithoutCancel(ctx), s.Service); err != nil {
+				slog.Error("write a service", "service", s.Spec.Name, "error", err)
+			}
+		}
+	}
 	disconnect := m.disconnect
 	l.mu.Unlock()
 	if disconnect != nil {
@@ -641,11 +662,11 @@ func (l *Leader) openNow(address string) error {
 	if inTheWay {
 		l.door.ln.Close()
 	}
-	ln, err := net.Listen("tcp", address)
+	ln, err := listen(address)
 	if err != nil {
 		if inTheWay {
 			l.door.address = ""
-			if back, err := net.Listen("tcp", old); err == nil {
+			if back, err := listen(old); err == nil {
 				l.welcome(back, old)
 			} else {
 				l.jobs.Go(l.keepOpen)
@@ -690,6 +711,15 @@ func (l *Leader) welcome(ln net.Listener, address string) {
 	})
 }
 
+// listen listens on an address: 0.0.0.0 is only for IPv4, though Go would take it for all.
+func listen(address string) (net.Listener, error) {
+	network := "tcp"
+	if host, _, _ := net.SplitHostPort(address); host == "0.0.0.0" {
+		network = "tcp4"
+	}
+	return net.Listen(network, address)
+}
+
 func portOf(address string) string {
 	_, port, _ := net.SplitHostPort(address)
 	return port
@@ -714,7 +744,7 @@ func (l *Leader) keepOpen() {
 		select {
 		case <-l.ctx.Done():
 			return
-		case <-time.After(10 * time.Second):
+		case <-time.After(again):
 		}
 	}
 }

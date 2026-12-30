@@ -127,6 +127,19 @@ main() {
 	ok 'all of its output, once' [ "$($leader timeout 60 borgy job logs --follow "$id")" = "$(seq 0 119)" ]
 	has "$id failed 3" 'and its exit code' sh -c "$leader borgy job list --all | tr -s ' '"
 
+	# A service on another machine, that the leader's port leads to.
+	has 'web ' 'a service' $leader borgy service run web --on server --publish 8090:8123 -- sh -c 'exec busybox nc -ll -p 8123 -e hostname'
+	# shellcheck disable=SC2329 # until_ok calls it
+	reach() { $pi sh -c 'busybox nc -w 5 leader 8090 </dev/null | grep server'; }
+	until_ok reach
+	has '8090:8123' 'where it is' $leader borgy service list
+	$leader borgy daemon stop
+	until_ok listed '^server online'
+	until_ok reach
+	ok 'its job went on' [ "$($leader borgy job list --all | grep -c ' web ')" -eq 1 ]
+	refused 'the service web runs there' 'remove its machine' $leader borgy machine remove server
+	ok 'remove it' $leader borgy service remove web
+
 	# A job waits for a machine that is offline.
 	$pi borgy daemon stop
 	until_ok listed '^pi offline'

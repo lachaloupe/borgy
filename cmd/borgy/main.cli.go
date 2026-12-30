@@ -549,6 +549,423 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 				},
 			},
 			{
+				Name: "service",
+				Path: "/borgy/service",
+				Help: "Keeps jobs running, under a name.",
+				Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+
+					ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/service")
+					return ctx, nil
+				},
+				Commands: []*cli.Command{
+					{
+						Name: "run",
+						Path: "/borgy/service/run",
+						Help: "RunServiceRun has borgy keep a job running, under a name: when it ends, for whatever reason, another starts.\nRun it again to change the service: its job goes on if nothing changes for it.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := ServiceRunArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.Name = p.Value.(string)
+							}
+
+							if p := cmd.Args[1]; p.Value != nil {
+								s.Command = p.Value.([]string)
+							}
+
+							if p := cmd.Args[2]; p.Value != nil {
+								s.Publish = p.Value.([]string)
+							}
+
+							if p := cmd.Args[3]; p.Value != nil {
+								s.Move = p.Value.(bool)
+							}
+
+							if p := cmd.Args[4]; p.Value != nil {
+								s.Image = p.Value.(string)
+							}
+
+							if p := cmd.Args[5]; p.Value != nil {
+								s.Env = p.Value.([]string)
+							}
+
+							if p := cmd.Args[6]; p.Value != nil {
+								s.Dir = p.Value.(string)
+							}
+
+							if p := cmd.Args[7]; p.Value != nil {
+								s.CPU = p.Value.(float64)
+							}
+
+							if p := cmd.Args[8]; p.Value != nil {
+								s.Mem = p.Value.(Size)
+							}
+
+							if p := cmd.Args[9]; p.Value != nil {
+								s.GPU = p.Value.(int)
+							}
+
+							if p := cmd.Args[10]; p.Value != nil {
+								s.Volume = p.Value.([]string)
+							}
+
+							if p := cmd.Args[11]; p.Value != nil {
+								s.On = p.Value.(string)
+							}
+
+							if p := cmd.Args[12]; p.Value != nil {
+								s.Need = p.Value.([]string)
+							}
+
+							if p := cmd.Args[13]; p.Value != nil {
+								s.Label = p.Value.([]string)
+							}
+
+							if err := (RunServiceRun)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/service/run")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/service/run"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name:       "name",
+								Type:       "string",
+								Help:       "Name for the service.",
+								Required:   true,
+								Positional: 1,
+							},
+							{
+								Name:       "command",
+								Type:       "[]string",
+								Help:       "Command to run, and its arguments: the flags after it are its own.",
+								Positional: -1,
+								Rest:       true,
+							},
+							{
+								Name:    "publish",
+								Type:    "[]string",
+								Aliases: []string{"p"},
+								Help:    "Port of the leader's machine that leads to the service's, wherever it runs: 8080 for the same, 80:8080 for its port 8080, or 127.0.0.1:80:8080 for this address only; by default, whoever reaches the machine reaches it.",
+							},
+							{
+								Name: "move",
+								Type: "bool",
+								Help: "Let it go to another machine that could run it while its own is offline: it may then run twice for a while.",
+							},
+							{
+								Name:    "image",
+								Type:    "string",
+								Aliases: []string{"i"},
+								Help:    "Container image to run, with Docker, instead of a command on the machine itself.",
+							},
+							{
+								Name:    "env",
+								Type:    "[]string",
+								Aliases: []string{"e"},
+								Help:    "Variables for it: NAME=VALUE, or NAME for the value it has here.",
+							},
+							{
+								Name:    "dir",
+								Type:    "string",
+								Aliases: []string{"w"},
+								Help:    "Directory to run it in: by default, this one, or the image's own, or the home directory for a command that may go to another machine.",
+							},
+							{
+								Name: "cpu",
+								Type: "float64",
+								Help: "CPUs it needs, such as 0.5 or 4: with an image, it can't use more.",
+								Defaults: []string{
+									"1",
+								},
+							},
+							{
+								Name: "mem",
+								Type: "Size",
+								Parse: func(s string) (any, error) {
+									var v Size
+									err := any(&v).(encoding.TextUnmarshaler).UnmarshalText([]byte(s))
+									return v, err
+								},
+								Help: "Memory it needs, such as 512M or 4G: with an image, it can't use more.",
+							},
+							{
+								Name: "gpu",
+								Type: "int",
+								Help: "GPUs it needs, which no job then has: NVIDIA's only, for now.",
+							},
+							{
+								Name:    "volume",
+								Type:    "[]string",
+								Aliases: []string{"v"},
+								Help:    "Volume to use, as for borgy job run: NAME:PATH, DIR:PATH, or NAME for a command, with :ro at the end for a read-only one.",
+							},
+							{
+								Name: "on",
+								Type: "string",
+								Help: "Machine to run it on, by name: by default, it stays on the first that it runs on.",
+							},
+							{
+								Name:    "need",
+								Type:    "[]string",
+								Aliases: []string{"n"},
+								Help:    "Capabilities that its machine must have, such as arm64, docker or tv: borgy machine list shows them.",
+							},
+							{
+								Name:    "label",
+								Type:    "[]string",
+								Aliases: []string{"l"},
+								Help:    "Labels for its jobs, NAME=VALUE.",
+							},
+						},
+					},
+					{
+						Name: "list",
+						Path: "/borgy/service/list",
+						Help: "Lists the services.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+
+							if err := (RunServiceList)(ctx); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/service/list")
+							return ctx, nil
+						},
+					},
+					{
+						Name: "logs",
+						Path: "/borgy/service/logs",
+						Help: "Shows the output of a service's job, or of the last one.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := ServiceLogsArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.Name = p.Value.(string)
+							}
+
+							if p := cmd.Args[1]; p.Value != nil {
+								s.Follow = p.Value.(bool)
+							}
+
+							if err := (RunServiceLogs)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/service/logs")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/service/logs"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name:       "name",
+								Type:       "string",
+								Required:   true,
+								Positional: 1,
+							},
+							{
+								Name:    "follow",
+								Type:    "bool",
+								Aliases: []string{"f"},
+								Help:    "Show what comes too, from one job to the next.",
+							},
+						},
+					},
+					{
+						Name: "stop",
+						Path: "/borgy/service/stop",
+						Help: "Stops a service, until borgy service start, and waits for its job to end.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := ServiceArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.Name = p.Value.(string)
+							}
+
+							if err := (RunServiceStop)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/service/stop")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/service/stop"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name:       "name",
+								Type:       "string",
+								Required:   true,
+								Positional: 1,
+							},
+						},
+					},
+					{
+						Name: "start",
+						Path: "/borgy/service/start",
+						Help: "Starts a service that was stopped, or that waits before it restarts.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := ServiceArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.Name = p.Value.(string)
+							}
+
+							if err := (RunServiceStart)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/service/start")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/service/start"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name:       "name",
+								Type:       "string",
+								Required:   true,
+								Positional: 1,
+							},
+						},
+					},
+					{
+						Name: "restart",
+						Path: "/borgy/service/restart",
+						Help: "Ends a service's job, and has another start.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := ServiceArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.Name = p.Value.(string)
+							}
+
+							if err := (RunServiceRestart)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/service/restart")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/service/restart"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name:       "name",
+								Type:       "string",
+								Required:   true,
+								Positional: 1,
+							},
+						},
+					},
+					{
+						Name: "remove",
+						Path: "/borgy/service/remove",
+						Help: "Stops a service, and forgets it: its volumes stay.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := ServiceArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.Name = p.Value.(string)
+							}
+
+							if err := (RunServiceRemove)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/service/remove")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/service/remove"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name:       "name",
+								Type:       "string",
+								Required:   true,
+								Positional: 1,
+							},
+						},
+					},
+					{
+						Name: "exec",
+						Path: "/borgy/service/exec",
+						Help: "Runs a command in a service's job, as borgy job exec does.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := ServiceExecArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.Name = p.Value.(string)
+							}
+
+							if p := cmd.Args[1]; p.Value != nil {
+								s.Command = p.Value.([]string)
+							}
+
+							if err := (RunServiceExec)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/service/exec")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/service/exec"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name:       "name",
+								Type:       "string",
+								Required:   true,
+								Positional: 1,
+							},
+							{
+								Name:       "command",
+								Type:       "[]string",
+								Help:       "Command to run, and its arguments: a shell by default.",
+								Positional: -1,
+								Rest:       true,
+							},
+						},
+					},
+					{
+						Name: "port-forward",
+						Path: "/borgy/service/port-forward",
+						Help: "RunServicePortForward has ports of this machine, which only it can reach, lead to a service's, until it is interrupted or the service's job ends.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := ServicePortForwardArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.Name = p.Value.(string)
+							}
+
+							if p := cmd.Args[1]; p.Value != nil {
+								s.Ports = p.Value.([]string)
+							}
+
+							if err := (RunServicePortForward)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/service/port-forward")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/service/port-forward"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name:       "name",
+								Type:       "string",
+								Required:   true,
+								Positional: 1,
+							},
+							{
+								Name:       "ports",
+								Type:       "[]string",
+								Help:       "Ports of the service: 80 for the same here, 8080:80 for 8080 here, or :80 for any that is free here.",
+								Required:   true,
+								Positional: -1,
+							},
+						},
+					},
+				},
+			},
+			{
 				Name: "machine",
 				Path: "/borgy/machine",
 				Help: "Adds machines that run jobs, and shows them.",

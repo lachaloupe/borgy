@@ -259,7 +259,15 @@ func RunJobList(ctx context.Context, args JobListArgs) error {
 		return err
 	}
 	w := tabwriter.NewWriter(cli.Stdout(ctx), 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tSTATE\tEXIT\tTIME\tCPU\tMEM\tMACHINE\tLABELS\tIMAGE\tCOMMAND")
+	// Not everyone has services.
+	services := slices.ContainsFunc(jobs, func(j job.Job) bool { return j.Service != "" })
+	service := func(name string) string {
+		if !services {
+			return ""
+		}
+		return "\t" + cmp.Or(name, "-")
+	}
+	fmt.Fprintf(w, "ID\tSTATE\tEXIT\tTIME\tCPU\tMEM\tMACHINE%s\tLABELS\tIMAGE\tCOMMAND\n", service("SERVICE"))
 	for _, j := range jobs {
 		code, mem, labels, image := "-", "-", "-", "-"
 		if j.State.Ended() && j.State != job.Lost {
@@ -274,7 +282,7 @@ func RunJobList(ctx context.Context, args JobListArgs) error {
 		if j.Spec.Image != "" {
 			image = printable(j.Spec.Image)
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%g\t%s\t%s\t%s\t%s\t%s\n", j.ID, j.State, code, duration(j, time.Now()), float64(j.Spec.CPU)/1000, mem, cmp.Or(j.Machine, j.Spec.Machine, "-"), labels, image, commandLine(j.Spec.Command))
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%g\t%s\t%s%s\t%s\t%s\t%s\n", j.ID, j.State, code, duration(j, time.Now()), float64(j.Spec.CPU)/1000, mem, cmp.Or(j.Machine, j.Spec.Machine, "-"), service(j.Service), labels, image, commandLine(j.Spec.Command))
 	}
 	return w.Flush()
 }

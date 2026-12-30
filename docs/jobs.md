@@ -79,11 +79,11 @@ With Docker Desktop, as on macOS, the ports of containers can't be reached yet.
 `borgy job run` that is interrupted leaves the job running, and says how to see it or stop it.
 `borgy job stop` asks the job to end with `SIGTERM`, and kills it 10 seconds later.
 When a command ends, borgy kills what it left running in its process group.
-What left the group, such as with `setsid`, goes on, but can't write to the job's output anymore: have it write elsewhere.
+What left the group, such as with `setsid`, goes on, but can't write to the job's output anymore: have it write elsewhere, or run it as a [service](services.md).
 A command whose output doesn't all fit on the disk fails, even if it ends well.
 
 A job ends as `succeeded`, `failed`, `stopped`, or `lost`, if nobody saw its end, such as when the machine restarted.
-borgy never starts a job twice.
+borgy never starts a job twice: a [service](services.md) gets a new job each time.
 
 ## Over HTTP
 
@@ -104,4 +104,4 @@ Jobs don't need it to go on: `borgy daemon stop` stops it, such as to upgrade bo
 After the machine restarts, it takes a command to start the leader, and with it the jobs that waited, unless it is a [service](daemon.md).
 
 All it keeps is in `~/.local/share/borgy`, or `--home` or `BORGY_HOME`, which only you can read: the jobs, with their variables, their output and the leader's log.
-Nothing there is ever removed yet.
+Nothing there is ever removed yet, but the old jobs of [services](services.md).

@@ -299,9 +299,7 @@ func TestClean(t *testing.T) {
 
 		l, end = lead(t, s, f)
 		defer end()
-		l.mu.Lock()
-		l.named("pi").runner = pi
-		l.mu.Unlock()
+		cut(l, l.named("pi"), pi)
 		want(t, l, j.ID, job.Succeeded)
 		if left, err := s.Remaining(t.Context()); err != nil || len(left) != 0 || len(pi.jobs) != 0 {
 			t.Errorf("%+v is left, %v", left, err)

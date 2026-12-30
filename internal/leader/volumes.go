@@ -100,6 +100,11 @@ func (l *Leader) removeVolume(name string, p api.VolumeRemove) (api.Volume, erro
 			return api.Volume{}, api.Error{Status: http.StatusConflict, Message: fmt.Sprintf("job %s waits for it", e.job.ID)}
 		}
 	}
+	for _, s := range l.services {
+		if s.on(m) && needs(&s.Spec.Job) {
+			return api.Volume{}, api.Error{Status: http.StatusConflict, Message: fmt.Sprintf("the service %s uses it", s.Spec.Name)}
+		}
+	}
 	v := api.Volume{Name: name, Machine: m.Name, Dir: m.Volumes[name]}
 	changed := m.Machine
 	changed.Volumes = maps.Clone(m.Volumes)

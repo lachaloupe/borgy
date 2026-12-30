@@ -15,6 +15,14 @@
 //	POST /v1/machines/{name}/capabilities  a Capabilities, for the Machine
 //	POST /v1/machines/{name}/remove        a Remove
 //
+//	POST /v1/services                 a job.ServiceSpec, for the Service: a new one, or a change to the one of that name
+//	GET  /v1/services                 for some Service
+//	GET  /v1/services/{name}          for the Service
+//	POST /v1/services/{name}/start
+//	POST /v1/services/{name}/stop     and these, for the Service, once its job ended
+//	POST /v1/services/{name}/restart
+//	POST /v1/services/{name}/remove
+//
 //	GET  /v1/volumes                for some Volume
 //	POST /v1/volumes/{name}/add     a VolumeAdd, for the Volume
 //	POST /v1/volumes/{name}/remove  a VolumeRemove, for the Volume
@@ -96,6 +104,17 @@ type Machine struct {
 	// FreeGPU is how many of its GPUs no job has.
 	GPUs    []runner.GPU `json:"gpus,omitempty"`
 	FreeGPU int          `json:"free_gpu,omitempty"`
+}
+
+// Service is a service, and how it is doing.
+type Service struct {
+	Service job.Service `json:"service"`
+	// State is its job's, or offline, stopping, restarting while it waits to start another, or stopped.
+	State string `json:"state"`
+	// Problem is what is in its way, if anything.
+	Problem string `json:"problem,omitempty"`
+	// Job is its job, or the last, if there is any.
+	Job *job.Job `json:"job,omitempty"`
 }
 
 // Volume is a directory that a machine has under a name.
@@ -251,6 +270,26 @@ func (c *Client) SetCapabilities(ctx context.Context, name string, p Capabilitie
 // RemoveMachine removes a machine.
 func (c *Client) RemoveMachine(ctx context.Context, name string, p Remove) error {
 	return c.Call(ctx, "POST", "/v1/machines/"+url.PathEscape(name)+"/remove", p, nil)
+}
+
+// RunService has a service be as spec says.
+func (c *Client) RunService(ctx context.Context, spec job.ServiceSpec) (s Service, err error) {
+	return s, c.Call(ctx, "POST", "/v1/services", spec, &s)
+}
+
+// Services returns the services, by name.
+func (c *Client) Services(ctx context.Context) (services []Service, err error) {
+	return services, c.Call(ctx, "GET", "/v1/services", nil, &services)
+}
+
+// Service returns a service.
+func (c *Client) Service(ctx context.Context, name string) (s Service, err error) {
+	return s, c.Call(ctx, "GET", "/v1/services/"+url.PathEscape(name), nil, &s)
+}
+
+// ChangeService does an action on a service: start, stop, restart or remove.
+func (c *Client) ChangeService(ctx context.Context, name, action string) (s Service, err error) {
+	return s, c.Call(ctx, "POST", "/v1/services/"+url.PathEscape(name)+"/"+action, nil, &s)
 }
 
 // Volumes returns the machines' volumes, by name.

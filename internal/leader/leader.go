@@ -61,6 +61,10 @@ type Leader struct {
 	active map[string]*entry
 	// queue are those that wait, the oldest first.
 	queue []*entry
+	// paused has schedule wait for the whole queue.
+	paused bool
+	// services are by name.
+	services map[string]*service
 }
 
 // entry is a job that hasn't ended.
@@ -69,10 +73,12 @@ type entry struct {
 	machine *machine // that runs it, if any does yet, under Leader.mu
 	// stop is closed when someone asks to stop the job, and done when it ended.
 	stop, done chan struct{}
+	// left is closed when its service goes on without it, as its machine is offline.
+	left chan struct{}
 }
 
 func newEntry(j job.Job) *entry {
-	e := &entry{job: j, stop: make(chan struct{}), done: make(chan struct{})}
+	e := &entry{job: j, stop: make(chan struct{}), done: make(chan struct{}), left: make(chan struct{})}
 	if j.Stop {
 		close(e.stop)
 	}
@@ -142,12 +148,16 @@ func (l *Leader) start(ctx context.Context, local worker.Runner) error {
 	if err != nil {
 		return err
 	}
+	services, err := l.store.Services(ctx)
+	if err != nil {
+		return err
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.ctx = ctx
+	l.ctx, l.services = ctx, map[string]*service{}
 	l.active, l.pending, l.invites = map[string]*entry{}, map[string]*asks{}, map[string]invite{}
 	for _, m := range machines {
-		l.machines = append(l.machines, &machine{Machine: m, freeCPU: m.Info.CPU, freeMem: m.Info.Mem})
+		l.machines = append(l.machines, &machine{Machine: m, freeCPU: m.Info.CPU, freeMem: m.Info.Mem, since: time.Now()})
 	}
 	for _, c := range clients {
 		l.clients = append(l.clients, newClient(c))
@@ -168,7 +178,7 @@ func (l *Leader) start(ctx context.Context, local worker.Runner) error {
 		e := newEntry(j)
 		l.active[j.ID] = e
 		if j.State == job.Queued {
-			l.queue = append(l.queue, e)
+			l.enter(e)
 			continue
 		}
 		slog.Info("found again", "job", j.ID, "state", j.State)
@@ -185,6 +195,48 @@ func (l *Leader) start(ctx context.Context, local worker.Runner) error {
 		}
 		l.jobs.Go(func() { l.clean(j, m) })
 	}
+	for _, v := range services {
+		s := newService(v)
+		last, err := l.store.ServiceJobs(ctx, v.Spec.Name)
+		if err != nil {
+			return err
+		}
+		if i := slices.IndexFunc(last, func(j job.Job) bool { return j.State.Ended() }); i >= 0 {
+			s.last = &last[i]
+		}
+		if i := slices.IndexFunc(last, func(j job.Job) bool { return !j.Started.IsZero() }); i >= 0 {
+			s.ran(&last[i])
+		}
+		l.adopt(s)
+		l.services[v.Spec.Name] = s
+	}
+	l.paused = true
+	for _, s := range l.services {
+		// The leader before may have ended between two writes.
+		on := s.Machine
+		if l.named(on) == nil {
+			// It was removed.
+			on = ""
+		}
+		if e := s.current; e != nil && !s.Spec.Move && on == "" && e.job.State == job.Running && l.named(e.job.Machine) != nil && !e.job.Stop {
+			on = e.job.Machine
+		}
+		if on != s.Machine {
+			s.Machine = on
+			if err := l.store.SaveService(ctx, s.Service); err != nil {
+				return err
+			}
+		}
+		l.step(s)
+		l.jobs.Go(func() { l.keep(s) })
+	}
+	for _, e := range l.active {
+		if name := e.job.Service; name != "" && l.services[name] == nil {
+			// It was removed.
+			l.askStop(e)
+		}
+	}
+	l.paused = false
 	l.schedule()
 	l.jobs.Go(l.lookAgain)
 	return nil
@@ -196,10 +248,14 @@ func (l *Leader) lookAgain() {
 		select {
 		case <-l.ctx.Done():
 			return
-		case <-time.After(10 * time.Second):
+		case <-time.After(again):
 		}
 		l.mu.Lock()
 		waits := slices.ContainsFunc(l.queue, func(e *entry) bool { return l.unknown(&e.job.Spec) })
+		for _, s := range l.services {
+			next := s.Next()
+			waits = waits || s.Spec.Move && s.current != nil && s.current.machine != nil && s.current.machine.runner == nil && l.unknown(&next)
+		}
 		l.mu.Unlock()
 		if !waits {
 			continue
@@ -242,7 +298,7 @@ func (l *Leader) submit(ctx context.Context, spec job.Spec) (job.Job, error) {
 func (l *Leader) addJob(ctx context.Context, spec job.Spec) (job.Job, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	e, err := l.enqueue(ctx, spec)
+	e, err := l.enqueue(ctx, spec, "")
 	if err != nil {
 		return job.Job{}, err
 	}
@@ -286,16 +342,30 @@ func (l *Leader) submitEverywhere(ctx context.Context, spec job.Spec) ([]job.Job
 	return jobs, nil
 }
 
-// enqueue adds a job, for schedule to start. l.mu is locked.
-func (l *Leader) enqueue(ctx context.Context, spec job.Spec) (*entry, error) {
-	j := job.Job{ID: job.NewID(), Account: job.Local, Owner: job.Local, Spec: spec, State: job.Queued, Created: time.Now()}
+// enqueue adds a job, of a service if any, for schedule to start. l.mu is locked.
+func (l *Leader) enqueue(ctx context.Context, spec job.Spec, service string) (*entry, error) {
+	j := job.Job{ID: job.NewID(), Service: service, Account: job.Local, Owner: job.Local, Spec: spec, State: job.Queued, Created: time.Now()}
 	if err := l.store.Add(ctx, j); err != nil {
 		return nil, err
 	}
 	e := newEntry(j)
 	l.active[j.ID] = e
-	l.queue = append(l.queue, e)
+	l.enter(e)
 	return e, nil
+}
+
+// enter has a job wait: those of services go first, as they are to run all the time. l.mu is locked.
+func (l *Leader) enter(e *entry) {
+	at := len(l.queue)
+	if e.job.Service != "" {
+		if s := l.services[e.job.Service]; s != nil && s.held != nil {
+			// What the service holds is for this one, before any other.
+			at = 0
+		} else if i := slices.IndexFunc(l.queue, func(o *entry) bool { return o.job.Service == "" }); i >= 0 {
+			at = i
+		}
+	}
+	l.queue = slices.Insert(l.queue, at, e)
 }
 
 func cpus(n int64) string { return strconv.FormatFloat(float64(n)/1000, 'f', -1, 64) }
@@ -303,13 +373,23 @@ func cpus(n int64) string { return strconv.FormatFloat(float64(n)/1000, 'f', -1,
 // schedule starts the jobs that fit, the oldest first: a smaller one may go before a larger one that waits.
 // l.mu is locked.
 func (l *Leader) schedule() {
+	if l.paused {
+		return
+	}
 	l.queue = slices.DeleteFunc(l.queue, func(e *entry) bool {
 		if e.job.Stop {
 			l.finish(e, runner.Status{})
 			return true
 		}
 		s := &e.job.Spec
-		for _, m := range l.machines {
+		machines := l.machines
+		if v := l.services[e.job.Service]; v != nil {
+			if l.awaits(v) > 0 {
+				return false
+			}
+			machines = l.choices(v)
+		}
+		for _, m := range machines {
 			if !m.fits(s) {
 				continue
 			}
@@ -433,7 +513,24 @@ func (l *Leader) running(e *entry, s runner.Status) job.Job {
 	defer l.mu.Unlock()
 	e.job.State, e.job.Started = job.Running, dateOr(s.Started, time.Now())
 	l.save(e.job)
+	l.stays(e)
 	return e.job
+}
+
+// stays has a service stay on the machine that it first ran on, unless it may move. l.mu is locked.
+func (l *Leader) stays(e *entry) {
+	s := l.services[e.job.Service]
+	if s == nil || s.current != e {
+		return
+	}
+	s.ran(&e.job)
+	if s.Spec.Move || s.Machine == e.job.Machine || e.job.Started.IsZero() || e.job.Stop {
+		return
+	}
+	s.Machine = e.job.Machine
+	if err := l.store.SaveService(context.WithoutCancel(l.ctx), s.Service); err != nil {
+		slog.Error("write a service", "service", e.job.Service, "error", err)
+	}
 }
 
 func dateOr(t, other time.Time) time.Time {
@@ -449,7 +546,16 @@ func (l *Leader) end(e *entry, s runner.Status) {
 	e.job.Remains = true
 	l.finish(e, s)
 	ended, m := e.job, e.machine
-	m.take(&ended, false)
+	if !m.removed {
+		// It may have ended before anyone saw it run.
+		l.stays(e)
+	}
+	if s := l.services[ended.Service]; l.holds(s, e) {
+		s.held = e
+		s.look()
+	} else {
+		m.take(&ended, false)
+	}
 	l.schedule()
 	l.mu.Unlock()
 	l.clean(ended, m)

@@ -6,7 +6,7 @@ export BORGY_HOME="$SHARED/cluster"
 log=$BORGY_HOME/daemon.log
 image=alpine:3
 crash() { kill -9 "$(pgrep -f 'daemon run')"; }
-trap 'borgy job list 2>/dev/null | sed 1d | cut -d" " -f1 | xargs -r borgy job stop >/dev/null' EXIT
+trap 'borgy service remove web 2>/dev/null; borgy job list 2>/dev/null | sed 1d | cut -d" " -f1 | xargs -r borgy job stop >/dev/null' EXIT
 
 has 'ID=alpine' 'an image' borgy job run --image $image grep ^ID= /etc/os-release
 borgy job run -i $image sh -c 'echo out; echo err >&2; exit 7' >/tmp/out 2>/tmp/err
@@ -64,6 +64,30 @@ until_ok grep 'leads to port 80' /tmp/forward
 has hello 'a port' sh -c 'echo hello | nc -w 5 127.0.0.1 18080'
 borgy job stop "$id" >/dev/null
 until_ok sh -c "! docker container inspect borgy-$id"
+
+has 'web ' 'a service' borgy service run web --image $image --publish 127.0.0.1:18081:80 -v data:/data -- nc -lk -p 80 -e cat /data/a
+until_ok sh -c 'nc -w 5 127.0.0.1 18081 </dev/null | grep kept'
+old=$(borgy service list | grep -o '[a-z0-9]\{8\} *127' | cut -d' ' -f1)
+docker container rm --force "borgy-$old" >/dev/null
+until_ok sh -c "borgy job list | grep web | grep -v $old | grep running"
+until_ok sh -c 'nc -w 5 127.0.0.1 18081 </dev/null | grep kept'
+ok 'another took its place' borgy service exec web true
+ok 'remove it' borgy service remove web
+
+# All of a service's output comes through a leader that crashes.
+has 'talk ' 'a service that writes a lot' borgy service run talk --image $image -- sh -c 'i=0; while [ $i -lt 200000 ]; do echo "$i 0123456789 0123456789 0123456789 0123456789 0123456789"; i=$((i + 1)); done; echo the end; exec sleep 1000'
+borgy service logs --follow talk >/tmp/talk 2>&1 &
+talk=$!
+for _ in 1 2; do
+	sleep 0.7
+	crash
+	borgy service list >/dev/null
+done
+until_ok grep 'the end' /tmp/talk
+kill $talk
+ok 'all of it, once' [ "$(cut -d' ' -f1 /tmp/talk | head -200000 | cksum)" = "$(seq 0 199999 | cksum)" ]
+borgy service restart talk >/dev/null
+borgy service remove talk
 
 # The leader ends as soon as a job does: it leaves no container of this cluster's.
 id=$(borgy job submit -i $image sleep 60)

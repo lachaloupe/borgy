@@ -27,6 +27,7 @@ CREATE TABLE jobs (
 	id TEXT NOT NULL UNIQUE,
 	account TEXT NOT NULL,
 	owner TEXT NOT NULL,
+	service TEXT NOT NULL,
 	spec TEXT NOT NULL,
 	state TEXT NOT NULL,
 	machine TEXT NOT NULL,
@@ -41,6 +42,7 @@ CREATE TABLE jobs (
 );
 CREATE INDEX jobs_active ON jobs (seq) WHERE state IN ('queued', 'starting', 'running');
 CREATE INDEX jobs_remains ON jobs (seq) WHERE remains;
+CREATE INDEX jobs_service ON jobs (service, seq) WHERE service != '';
 CREATE TABLE machines (
 	seq INTEGER PRIMARY KEY AUTOINCREMENT,
 	name TEXT NOT NULL UNIQUE,
@@ -54,6 +56,16 @@ CREATE TABLE clients (
 	name TEXT NOT NULL UNIQUE,
 	key TEXT NOT NULL UNIQUE,
 	added INTEGER NOT NULL
+);
+CREATE TABLE services (
+	seq INTEGER PRIMARY KEY AUTOINCREMENT,
+	name TEXT NOT NULL UNIQUE,
+	account TEXT NOT NULL,
+	owner TEXT NOT NULL,
+	spec TEXT NOT NULL,
+	machine TEXT NOT NULL,
+	stopped INTEGER NOT NULL,
+	created INTEGER NOT NULL
 );
 `}
 
@@ -126,9 +138,9 @@ func (s *Store) Add(ctx context.Context, j job.Job) error {
 		return err
 	}
 	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO jobs (id, account, owner, spec, state, machine, stop, exit_code, error, created, started, ended)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		j.ID, j.Account, j.Owner, string(spec), string(j.State), j.Machine, j.Stop, j.ExitCode, j.Error, millis(j.Created), millis(j.Started), millis(j.Ended))
+		INSERT INTO jobs (id, account, owner, service, spec, state, machine, stop, exit_code, error, created, started, ended)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		j.ID, j.Account, j.Owner, j.Service, string(spec), string(j.State), j.Machine, j.Stop, j.ExitCode, j.Error, millis(j.Created), millis(j.Started), millis(j.Ended))
 	return err
 }
 
@@ -144,7 +156,7 @@ func (s *Store) Update(ctx context.Context, j job.Job) error {
 	return err
 }
 
-const columns = "SELECT id, account, owner, spec, state, machine, given, stop, exit_code, error, created, started, ended, remains FROM jobs "
+const columns = "SELECT id, account, owner, service, spec, state, machine, given, stop, exit_code, error, created, started, ended, remains FROM jobs "
 
 // Get returns the job whose ID starts with id, if only one's does.
 func (s *Store) Get(ctx context.Context, id string) (job.Job, error) {
@@ -178,6 +190,61 @@ func (s *Store) All(ctx context.Context) ([]job.Job, error) {
 	return s.query(ctx, columns+"ORDER BY seq")
 }
 
+// ServiceJobs returns the jobs of a service, the newest first.
+func (s *Store) ServiceJobs(ctx context.Context, name string) ([]job.Job, error) {
+	// Without the second condition, the index is of no use.
+	return s.query(ctx, columns+"WHERE service = ? AND service != '' ORDER BY seq DESC", name)
+}
+
+// Delete forgets a job.
+func (s *Store) Delete(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM jobs WHERE id = ?", id)
+	return err
+}
+
+// Services returns the services, the oldest first.
+func (s *Store) Services(ctx context.Context) ([]job.Service, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT account, owner, spec, machine, stopped, created FROM services ORDER BY seq")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var services []job.Service
+	for rows.Next() {
+		var v job.Service
+		var spec string
+		var created int64
+		if err := rows.Scan(&v.Account, &v.Owner, &spec, &v.Machine, &v.Stopped, &created); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(spec), &v.Spec); err != nil {
+			return nil, fmt.Errorf("a service: %w", err)
+		}
+		v.Created = date(created)
+		services = append(services, v)
+	}
+	return services, rows.Err()
+}
+
+// SaveService adds a service, or changes the one that has its name.
+func (s *Store) SaveService(ctx context.Context, v job.Service) error {
+	spec, err := json.Marshal(v.Spec)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `
+		INSERT INTO services (name, account, owner, spec, machine, stopped, created) VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (name) DO UPDATE SET spec = excluded.spec, machine = excluded.machine, stopped = excluded.stopped`,
+		v.Spec.Name, v.Account, v.Owner, string(spec), v.Machine, v.Stopped, millis(v.Created))
+	return err
+}
+
+// RemoveService forgets a service.
+func (s *Store) RemoveService(ctx context.Context, name string) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM services WHERE name = ?", name)
+	return err
+}
+
 func (s *Store) query(ctx context.Context, query string, args ...any) ([]job.Job, error) {
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -189,7 +256,7 @@ func (s *Store) query(ctx context.Context, query string, args ...any) ([]job.Job
 		var j job.Job
 		var spec, state, given string
 		var created, started, ended int64
-		if err := rows.Scan(&j.ID, &j.Account, &j.Owner, &spec, &state, &j.Machine, &given, &j.Stop, &j.ExitCode, &j.Error, &created, &started, &ended, &j.Remains); err != nil {
+		if err := rows.Scan(&j.ID, &j.Account, &j.Owner, &j.Service, &spec, &state, &j.Machine, &given, &j.Stop, &j.ExitCode, &j.Error, &created, &started, &ended, &j.Remains); err != nil {
 			return nil, err
 		}
 		if err := errors.Join(json.Unmarshal([]byte(spec), &j.Spec), json.Unmarshal([]byte(given), &j.Given)); err != nil {

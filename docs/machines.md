@@ -44,8 +44,8 @@ borgy copies no files, and an image must exist for the machine's processor: say 
 
 Jobs go on while their machine is offline, or their leader is, and their output comes once both are back.
 The leader finds a machine offline about 20 seconds after it stops answering.
-A job never moves to another machine, and `borgy job stop` waits for its machine to be back.
-`borgy machine remove --force NAME` gives up on a machine that won't be: its jobs are lost.
+A job never moves to another machine, but a [service](services.md#when-its-machine-is-offline) may, and `borgy job stop` waits for its machine to be back.
+`borgy machine remove --force NAME` gives up on a machine that won't be: its jobs are lost, and its services go elsewhere if they may.
 
 ## Who may join
 

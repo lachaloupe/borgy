@@ -183,6 +183,8 @@ type Job struct {
 	Machine string `json:"machine,omitempty"`
 	// Given is what it has there.
 	Given Given `json:"given,omitzero"`
+	// Service is the service that it runs for, if any.
+	Service string `json:"service,omitempty"`
 	// Stop says that someone asked to stop it.
 	Stop bool `json:"stop,omitempty"`
 	// ExitCode is the command's, or 128 and the number of the signal that ended it.

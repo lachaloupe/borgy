@@ -120,3 +120,36 @@ func TestMachines(t *testing.T) {
 		t.Errorf("got %s, %v", got, err)
 	}
 }
+
+func TestServices(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "db"))
+	ctx := t.Context()
+	a := job.Service{Account: "x", Owner: "y", Spec: job.ServiceSpec{Name: "a", Publish: []job.Publish{{Port: 1, To: 2}}}, Created: time.UnixMilli(5)}
+	b := job.Service{Spec: job.ServiceSpec{Name: "b"}}
+	for _, v := range []job.Service{a, b} {
+		if err := s.SaveService(ctx, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.Stopped, a.Machine, a.Spec.Move = true, "m", true
+	if err := s.SaveService(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RemoveService(ctx, "b"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Services(ctx); err != nil || !reflect.DeepEqual(got, []job.Service{a}) {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	for _, id := range []string{"1", "2", "3"} {
+		if err := s.Add(ctx, job.Job{ID: id, Service: "a"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(s.Add(ctx, job.Job{ID: "4"}), s.Delete(ctx, "2")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.ServiceJobs(ctx, "a"); err != nil || len(got) != 2 || got[0].ID != "3" || got[0].Service != "a" || got[1].ID != "1" {
+		t.Errorf("got %+v, %v", got, err)
+	}
+}

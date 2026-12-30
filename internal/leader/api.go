@@ -82,6 +82,14 @@ func (l *Leader) handler() http.Handler {
 			return struct{}{}, l.remove(r.Context(), r.PathValue("name"), p.Force)
 		})
 	})
+	handle("POST /v1/services", func(r *http.Request) (any, error) {
+		return with(r, func(spec job.ServiceSpec) (any, error) { return l.runService(r.Context(), spec) })
+	})
+	handle("GET /v1/services", func(*http.Request) (any, error) { return l.listServices(), nil })
+	handle("GET /v1/services/{name}", func(r *http.Request) (any, error) { return l.getService(r.PathValue("name")) })
+	for action, f := range map[string]func(context.Context, string) (api.Service, error){"start": l.startService, "stop": l.stopService, "restart": l.restartService, "remove": l.removeService} {
+		handle("POST /v1/services/{name}/"+action, func(r *http.Request) (any, error) { return f(r.Context(), r.PathValue("name")) })
+	}
 	handle("GET /v1/volumes", func(*http.Request) (any, error) { return l.listVolumes(), nil })
 	handle("POST /v1/volumes/{name}/add", func(r *http.Request) (any, error) {
 		return with(r, func(p api.VolumeAdd) (any, error) { return l.addVolume(r.PathValue("name"), p) })

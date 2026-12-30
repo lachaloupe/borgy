@@ -231,6 +231,13 @@ func unused(ctx context.Context, dir string) error {
 	if len(jobs) > 0 {
 		return errors.New("this machine has jobs of its own: stop them, or wait for them to end")
 	}
+	services, err := c.Services(ctx)
+	if err != nil {
+		return err
+	}
+	if len(services) > 0 {
+		return errors.New("this machine has services of its own: remove them first")
+	}
 	if len(machines) > 1 {
 		return errors.New("this machine has others that work for it: remove them first")
 	}
