@@ -31,6 +31,10 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 				s.Home = p.Value.(string)
 			}
 
+			if p := cmd.Args[1]; p.Value != nil {
+				s.Context = p.Value.(string)
+			}
+
 			if err := (Borgy)(ctx, s); err != nil {
 				return ctx, err
 			}
@@ -50,6 +54,15 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 					"$HOME/.local/share/borgy",
 				},
 				DefaultsOptional: []bool{true, true, false},
+			},
+			{
+				Name: "context",
+				Type: "string",
+				Help: "Cluster that the command is for, as borgy context list shows them, or local for this machine's own: by default, the one that borgy context switch chose.",
+				Defaults: []string{
+					"$BORGY_CONTEXT",
+				},
+				DefaultsOptional: []bool{true},
 			},
 		},
 		Commands: []*cli.Command{
@@ -142,7 +155,7 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 								Name:    "dir",
 								Type:    "string",
 								Aliases: []string{"w"},
-								Help:    "Directory to run the command in: by default, this one, or the image's own, or the home directory for a command that --on, --need or --everywhere may send to another machine.",
+								Help:    "Directory to run the command in: by default, this one, or the image's own, or the home directory for a command that may go to another machine, as --on, --need, --everywhere or another context has it.",
 							},
 							{
 								Name: "cpu",
@@ -265,7 +278,7 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 								Name:    "dir",
 								Type:    "string",
 								Aliases: []string{"w"},
-								Help:    "Directory to run the command in: by default, this one, or the image's own, or the home directory for a command that --on, --need or --everywhere may send to another machine.",
+								Help:    "Directory to run the command in: by default, this one, or the image's own, or the home directory for a command that may go to another machine, as --on, --need, --everywhere or another context has it.",
 							},
 							{
 								Name: "cpu",
@@ -604,6 +617,287 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 								Name: "force",
 								Type: "bool",
 								Help: "Remove it even if jobs run there: they are lost.",
+							},
+						},
+					},
+				},
+			},
+			{
+				Name: "client",
+				Path: "/borgy/client",
+				Help: "Has other machines, such as a laptop, use this cluster without running its jobs.",
+				Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+
+					ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/client")
+					return ctx, nil
+				},
+				Commands: []*cli.Command{
+					{
+						Name: "add",
+						Path: "/borgy/client/add",
+						Help: "Prints a command to run on another machine, such as a laptop, once and within an hour: it installs borgy from here, and has its commands go to this cluster.\nIt runs no jobs: that is borgy machine add.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := ClientAddArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.Name = p.Value.(string)
+							}
+
+							if p := cmd.Args[1]; p.Value != nil {
+								s.Address = p.Value.(string)
+							}
+
+							if p := cmd.Args[2]; p.Value != nil {
+								s.Port = p.Value.(int)
+							}
+
+							if err := (RunClientAdd)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/client/add")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/client/add"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name: "name",
+								Type: "string",
+								Help: "Name for the machine: by default, its own.",
+							},
+							{
+								Name: "address",
+								Type: "string",
+								Help: "Where the machine finds the leader, HOST or HOST:PORT: by default, its address on the network.",
+							},
+							{
+								Name: "port",
+								Type: "int",
+								Help: "Port to listen on, for all machines: the one it listens on already by default, or 2017.",
+							},
+						},
+					},
+					{
+						Name: "list",
+						Path: "/borgy/client/list",
+						Help: "Lists the machines whose commands may go to this cluster.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+
+							if err := (RunClientList)(ctx); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/client/list")
+							return ctx, nil
+						},
+					},
+					{
+						Name: "approve",
+						Path: "/borgy/client/approve",
+						Help: "RunClientApprove has a machine's commands go to this cluster.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := ClientApproveArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.Name = p.Value.(string)
+							}
+
+							if p := cmd.Args[1]; p.Value != nil {
+								s.Key = p.Value.(string)
+							}
+
+							if err := (RunClientApprove)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/client/approve")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/client/approve"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name:       "name",
+								Type:       "string",
+								Help:       "Name for the machine.",
+								Required:   true,
+								Positional: 1,
+							},
+							{
+								Name:       "key",
+								Type:       "string",
+								Help:       "Its key, as borgy context add says there.",
+								Required:   true,
+								Positional: 1,
+							},
+						},
+					},
+					{
+						Name: "remove",
+						Path: "/borgy/client/remove",
+						Help: "RunClientRemove has this cluster take no more commands from a machine, and cuts those that go on: their jobs stay.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := ClientRemoveArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.Name = p.Value.(string)
+							}
+
+							if err := (RunClientRemove)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/client/remove")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/client/remove"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name:       "name",
+								Type:       "string",
+								Required:   true,
+								Positional: 1,
+							},
+						},
+					},
+				},
+			},
+			{
+				Name: "context",
+				Path: "/borgy/context",
+				Help: "Chooses the cluster that commands go to.",
+				Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+
+					ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/context")
+					return ctx, nil
+				},
+				Commands: []*cli.Command{
+					{
+						Name: "add",
+						Path: "/borgy/context/add",
+						Help: "RunContextAdd has this machine's commands go to another cluster.\nborgy client add, on that cluster's leader, says how to install borgy and add it at once.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := ContextAddArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.Name = p.Value.(string)
+							}
+
+							if p := cmd.Args[1]; p.Value != nil {
+								s.Leader = p.Value.(string)
+							}
+
+							if p := cmd.Args[2]; p.Value != nil {
+								s.Key = p.Value.(string)
+							}
+
+							if p := cmd.Args[3]; p.Value != nil {
+								s.Token = p.Value.(string)
+							}
+
+							if err := (RunContextAdd)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/context/add")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/context/add"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name:       "name",
+								Type:       "string",
+								Help:       "Name for the cluster, here.",
+								Required:   true,
+								Positional: 1,
+							},
+							{
+								Name:       "leader",
+								Type:       "string",
+								Help:       "The cluster's leader, HOST or HOST:PORT.",
+								Required:   true,
+								Positional: 1,
+							},
+							{
+								Name:     "key",
+								Type:     "string",
+								Help:     "The leader's key, as borgy client add there says: commands go to no other machine.",
+								Required: true,
+							},
+							{
+								Name: "token",
+								Type: "string",
+								Help: "What borgy client add gave: without one, someone approves this machine on the leader.",
+							},
+						},
+					},
+					{
+						Name: "list",
+						Path: "/borgy/context/list",
+						Help: "Lists the clusters that commands may go to: * is the one they go to now.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+
+							if err := (RunContextList)(ctx); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/context/list")
+							return ctx, nil
+						},
+					},
+					{
+						Name: "switch",
+						Path: "/borgy/context/switch",
+						Help: "RunContextSwitch has commands go to another cluster, unless they have --context.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := ContextSwitchArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.Name = p.Value.(string)
+							}
+
+							if err := (RunContextSwitch)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/context/switch")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/context/switch"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name:       "name",
+								Type:       "string",
+								Help:       "Context, or local for this machine's own cluster.",
+								Required:   true,
+								Positional: 1,
+							},
+						},
+					},
+					{
+						Name: "remove",
+						Path: "/borgy/context/remove",
+						Help: "Forgets a cluster; borgy client remove there has it take no more commands from this machine.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := ContextRemoveArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.Name = p.Value.(string)
+							}
+
+							if err := (RunContextRemove)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/context/remove")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/context/remove"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name:       "name",
+								Type:       "string",
+								Required:   true,
+								Positional: 1,
 							},
 						},
 					},

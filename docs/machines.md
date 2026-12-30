@@ -58,7 +58,7 @@ borgy machine list
 borgy machine approve SHA256:…
 ```
 
-Whoever reaches the port may get borgy itself, and ask to join, but nothing else.
+Whoever reaches the port may get borgy itself, and ask to join, but nothing else, unless it is a [client](contexts.md).
 A leader can run anything on its machines, as the user that borgy runs as there; they can't ask anything of it.
 
 `borgy leave` has a machine work for itself again, and `borgy machine remove` has the leader forget it.

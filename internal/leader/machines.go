@@ -223,8 +223,8 @@ func (l *Leader) set(m *machine, changed store.Machine) error {
 	return nil
 }
 
-// machineName makes a valid name of a host's.
-func machineName(host string) string {
+// MachineName makes a valid name of a host's.
+func MachineName(host string) string {
 	host, _, _ = strings.Cut(strings.ToLower(host), ".")
 	host = strings.Trim(regexp.MustCompile(`[^a-z0-9_-]+`).ReplaceAllString(host, "-"), "-_")
 	return cmp.Or(host[:min(len(host), 40)], "machine")
@@ -241,7 +241,7 @@ func (l *Leader) named(name string) *machine {
 
 // add adds a machine, by the name asked, or else by its own, or one close to it. l.mu is locked.
 func (l *Leader) add(ctx context.Context, key, asked, own string, info runner.Info) (*machine, error) {
-	name := cmp.Or(asked, machineName(own))
+	name := cmp.Or(asked, MachineName(own))
 	if !job.ValidName(name) {
 		return nil, api.Refuse(fmt.Errorf("%q isn't a name for a machine", name))
 	}
@@ -249,7 +249,7 @@ func (l *Leader) add(ctx context.Context, key, asked, own string, info runner.In
 		if asked != "" {
 			return nil, api.Refuse(fmt.Errorf("there is a machine %s already", name))
 		}
-		name = machineName(own) + "-" + strconv.Itoa(n)
+		name = MachineName(own) + "-" + strconv.Itoa(n)
 	}
 	m := &machine{Machine: store.Machine{Name: name, Key: key, Info: info}, freeCPU: info.CPU, freeMem: info.Mem}
 	if err := l.store.SaveMachine(ctx, m.Machine); err != nil {
@@ -269,7 +269,9 @@ type asks struct {
 }
 
 type invite struct {
-	name    string
+	name string
+	// client is whether it is for a machine whose commands come here, and not for one that runs jobs.
+	client  bool
 	expires time.Time
 }
 
@@ -299,7 +301,7 @@ func (l *Leader) admit(ctx context.Context, key, address string, h worker.Hello)
 			return m, nil
 		}
 	}
-	if i, ok := l.invites[h.Token]; ok {
+	if i, ok := l.invites[h.Token]; ok && !i.client {
 		m, err := l.add(ctx, key, i.name, h.Name, h.Info)
 		if err != nil {
 			return nil, err
@@ -310,7 +312,7 @@ func (l *Leader) admit(ctx context.Context, key, address string, h worker.Hello)
 	if _, ok := l.pending[key]; !ok && len(l.pending) >= pendingMax {
 		return nil, api.Error{Status: http.StatusTooManyRequests, Message: "too many machines ask to join"}
 	}
-	h.Name = machineName(h.Name)
+	h.Name = MachineName(h.Name)
 	l.pending[key] = &asks{h, address, time.Now()}
 	return nil, api.Error{Status: http.StatusAccepted, Message: "the leader waits for someone to approve this machine"}
 }
@@ -322,7 +324,7 @@ func (l *Leader) connect(w http.ResponseWriter, r *http.Request) {
 	err := api.Body(r, &h)
 	switch {
 	case key == "":
-		err = api.Error{Status: http.StatusUnauthorized, Message: "a machine must show its key"}
+		err = errNoKey
 	case r.Header.Get("Upgrade") != worker.Protocol:
 		err = api.Error{Status: http.StatusUpgradeRequired, Message: "a worker must ask for " + worker.Protocol}
 	}
@@ -648,18 +650,22 @@ func (l *Leader) keepOpen() {
 	}
 }
 
-// outside answers what comes from the network: to whoever asks, only borgy itself, and how to install it.
+// outside answers what comes from the network: to whoever asks, only borgy itself, and how to install it, and to clients, all that this machine's commands may ask.
 func (l *Leader) outside(key string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/connect", l.connect)
-	mux.HandleFunc("GET /install", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /v1/clients/join", api.Handle(status, l.joinClient))
+	mux.Handle("/v1/", l.clientsOnly(l.handler()))
+	install := func(w http.ResponseWriter, r *http.Request, command string) {
 		// It goes in a script.
 		if !regexp.MustCompile(`^[A-Za-z0-9.:\[\]-]+$`).MatchString(r.Host) {
 			http.Error(w, "not a host", http.StatusBadRequest)
 			return
 		}
-		fmt.Fprintf(w, installScript, r.Host, key, identity.CurlPin(key))
-	})
+		fmt.Fprintf(w, installScript, r.Host, key, identity.CurlPin(key), command)
+	}
+	mux.HandleFunc("GET /install", func(w http.ResponseWriter, r *http.Request) { install(w, r, "join") })
+	mux.HandleFunc("GET /client", func(w http.ResponseWriter, r *http.Request) { install(w, r, "context add "+l.name()) })
 	mux.HandleFunc("GET /borgy/{platform}", func(w http.ResponseWriter, r *http.Request) {
 		var f *os.File
 		var err error
@@ -693,8 +699,15 @@ func printable(s string) string { return strings.Trim(strconv.Quote(s), `"`) }
 //go:embed install.sh
 var installScript string
 
-// invite returns a command that has a machine install borgy from here, and join.
-func (l *Leader) invite(ctx context.Context, p api.Invite) (api.Invited, error) {
+// name is the cluster's: that of the leader's machine.
+func (l *Leader) name() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.machines[0].Name
+}
+
+// invite returns a command that has a machine install borgy from here, and join: to run jobs, or as a client.
+func (l *Leader) invite(ctx context.Context, p api.Invite, client bool) (api.Invited, error) {
 	if p.Name != "" && !job.ValidName(p.Name) {
 		return api.Invited{}, api.Refuse(fmt.Errorf("%q isn't a name for a machine", p.Name))
 	}
@@ -702,10 +715,10 @@ func (l *Leader) invite(ctx context.Context, p api.Invite) (api.Invited, error) 
 		return api.Invited{}, api.Refuse(fmt.Errorf("%d isn't a port", p.Port))
 	}
 	l.mu.Lock()
-	taken := p.Name != "" && l.named(p.Name) != nil
+	taken := !client && l.named(p.Name) != nil || client && slices.ContainsFunc(l.clients, func(c *clientMachine) bool { return c.Name == p.Name })
 	l.mu.Unlock()
-	if taken {
-		return api.Invited{}, api.Refuse(fmt.Errorf("there is a machine %s already", p.Name))
+	if p.Name != "" && taken {
+		return api.Invited{}, api.Refuse(fmt.Errorf("there is another %s already", p.Name))
 	}
 	listen, err := l.store.Listen(ctx)
 	if err != nil {
@@ -732,12 +745,16 @@ func (l *Leader) invite(ctx context.Context, p api.Invite) (api.Invited, error) 
 	token, expires := rand.Text(), time.Now().Add(inviteTime)
 	l.mu.Lock()
 	l.prune()
-	l.invites[token] = invite{p.Name, expires}
+	l.invites[token] = invite{p.Name, client, expires}
 	l.mu.Unlock()
+	path := "install"
+	if client {
+		path = "client"
+	}
 	found, key := net.JoinHostPort(host, port), l.door.id.Key
 	return api.Invited{
-		Command: fmt.Sprintf("curl -fsSk --pinnedpubkey '%s' https://%s/install | sh -s %s", identity.CurlPin(key), found, token),
-		Address: found, Key: key, Token: token,
+		Command: fmt.Sprintf("curl -fsSk --pinnedpubkey '%s' https://%s/%s | sh -s %s", identity.CurlPin(key), found, path, token),
+		Address: found, Key: key, Token: token, Cluster: l.name(),
 		Expires: expires,
 	}, nil
 }

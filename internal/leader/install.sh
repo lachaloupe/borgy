@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs borgy from its leader, and has this machine work for it.
+# Installs borgy from a leader, and has this machine work for it, or its commands go there.
 #
 #   sh -s [TOKEN]    the token approves the machine; without one, someone does on the leader
 #
@@ -40,7 +40,11 @@ main() {
 	chmod 755 "$tmp"
 	mv "$tmp" "$dir/borgy"
 	echo "borgy install: $dir/borgy"
-	"$dir/borgy" join "$leader" --key '%[2]s' ${1:+--token "$1"} </dev/null
+	case ":$PATH:" in
+	*":$dir:"*) ;;
+	*) echo "borgy install: add $dir to PATH to run borgy by its name" ;;
+	esac
+	"$dir/borgy" %[4]s "$leader" --key '%[2]s' ${1:+--token "$1"} </dev/null
 }
 
 main "$@"

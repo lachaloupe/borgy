@@ -203,7 +203,7 @@ func RunDaemonStatus(ctx context.Context) error {
 	if config == nil {
 		return nil
 	}
-	c, err := connect(ctx)
+	c, err := connectLocal(ctx)
 	if err != nil {
 		return err
 	}
@@ -336,8 +336,8 @@ func poll(ctx context.Context, limit time.Duration, problem string, done func() 
 // leaderError says why there is no leader to ask.
 type leaderError struct{ error }
 
-// connect returns a client of the leader, which its requests start if there is none.
-func connect(ctx context.Context) (*api.Client, error) {
+// connectLocal returns a client of this machine's own leader, which its requests start if there is none.
+func connectLocal(ctx context.Context) (*api.Client, error) {
 	dir, err := home(ctx)
 	if err != nil {
 		return nil, err

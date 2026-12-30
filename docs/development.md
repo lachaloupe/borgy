@@ -19,7 +19,7 @@ The CLI is built with [lachaloupe/cli](https://github.com/lachaloupe/cli): each 
 
 ## Layout
 
-- `cmd/borgy`: the CLI, which starts a leader if there is none.
+- `cmd/borgy`: the CLI, which starts a leader if there is none, or goes to that of a context.
 - `internal/job`: what a job is.
 - `internal/api`: how the CLI and the leader talk.
 - `internal/leader`: decides when and where jobs run, and follows them.

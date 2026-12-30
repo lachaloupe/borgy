@@ -52,6 +52,8 @@ type Leader struct {
 	mu sync.Mutex
 	// machines are in the order that jobs are offered to them, the leader's own first.
 	machines []*machine
+	// clients are the machines whose commands may come here.
+	clients []*clientMachine
 	// pending are the machines that ask to join, by key, and invites the invitations, by token.
 	pending map[string]*asks
 	invites map[string]invite
@@ -128,6 +130,10 @@ func (l *Leader) start(ctx context.Context, local worker.Runner) error {
 	if err != nil {
 		return err
 	}
+	clients, err := l.store.Clients(ctx)
+	if err != nil {
+		return err
+	}
 	jobs, err := l.store.Active(ctx)
 	if err != nil {
 		return err
@@ -142,6 +148,9 @@ func (l *Leader) start(ctx context.Context, local worker.Runner) error {
 	l.active, l.pending, l.invites = map[string]*entry{}, map[string]*asks{}, map[string]invite{}
 	for _, m := range machines {
 		l.machines = append(l.machines, &machine{Machine: m, freeCPU: m.Info.CPU, freeMem: m.Info.Mem})
+	}
+	for _, c := range clients {
+		l.clients = append(l.clients, newClient(c))
 	}
 	if len(l.machines) == 0 {
 		host, err := os.Hostname()
@@ -244,9 +253,7 @@ func (l *Leader) addJob(ctx context.Context, spec job.Spec) (job.Job, error) {
 // setMachine has a job run on the leader's machine if it doesn't say where it runs, and may only make sense there, as a command does.
 func (l *Leader) setMachine(s *job.Spec) {
 	if s.Image == "" && s.Machine == "" && len(s.Needs) == 0 {
-		l.mu.Lock()
-		s.Machine = l.machines[0].Name
-		l.mu.Unlock()
+		s.Machine = l.name()
 	}
 }
 

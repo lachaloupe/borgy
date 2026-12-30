@@ -188,7 +188,7 @@ func TestEverywhereLater(t *testing.T) {
 
 func TestMachineName(t *testing.T) {
 	for host, want := range map[string]string{"Pi-4.lan": "pi-4", "Eric's Mac": "eric-s-mac", "": "machine", "é": "machine", strings.Repeat("a", 90): strings.Repeat("a", 40)} {
-		if got := machineName(host); got != want || !job.ValidName(got) {
+		if got := MachineName(host); got != want || !job.ValidName(got) {
 			t.Errorf("%q: got %q", host, got)
 		}
 	}
@@ -208,7 +208,7 @@ func eventually(t *testing.T, what string, f func() bool) {
 func TestJoin(t *testing.T) {
 	l, end := lead(t, open(t), newFake())
 	defer end()
-	invited, err := l.invite(t.Context(), api.Invite{Address: "127.0.0.1", Port: freePort(t), Name: "first"})
+	invited, err := l.invite(t.Context(), api.Invite{Address: "127.0.0.1", Port: freePort(t), Name: "first"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,8 +288,11 @@ func TestJoin(t *testing.T) {
 		{"GET", "/install", 200, "leader='" + address + "'"},
 		{"GET", "/borgy/plan9-386", 404, "put borgy-plan9-386 in dist/devel"},
 		{"GET", "/borgy/..%2F..%2Fborgy.db", 404, ""},
-		{"GET", "/v1/jobs", 404, ""},
-		{"POST", "/v1/jobs", 404, ""},
+		{"GET", "/v1/jobs", 401, "show its key"},
+		{"POST", "/v1/jobs", 401, "show its key"},
+		{"POST", "/v1/clients/join", 401, "show its key"},
+		{"POST", "/v1/clients/approve", 401, "show its key"},
+		{"GET", "/client", 200, "context add "},
 		{"POST", "/v1/connect", 401, "show its key"},
 	} {
 		req, err := http.NewRequest(c.method, "https://"+address+c.path, strings.NewReader(`{"name":"x","info":{"cpu":1,"mem":1}}`))

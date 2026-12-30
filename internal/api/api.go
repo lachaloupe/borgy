@@ -13,6 +13,12 @@
 //	POST /v1/machines/{name}/capabilities  a Capabilities, for the Machine
 //	POST /v1/machines/{name}/remove        a Remove
 //
+//	GET  /v1/clients                for some ClientMachine
+//	POST /v1/clients/invite         an Invite, for an Invited
+//	POST /v1/clients/approve        a ClientApprove, for the ClientMachine
+//	POST /v1/clients/{name}/remove
+//	POST /v1/clients/join           a ClientHello, for the ClientMachine: only over the network
+//
 // A machine that works for a leader only answers GET /v1/worker, for a Worker.
 //
 // The start of a job's ID is enough, if no other has the same.
@@ -105,6 +111,27 @@ type Invited struct {
 	Key     string    `json:"key"`
 	Token   string    `json:"token"`
 	Expires time.Time `json:"expires"`
+	// Cluster is a name for the leader's cluster.
+	Cluster string `json:"cluster"`
+}
+
+// ClientMachine is a machine whose commands may go to the cluster.
+type ClientMachine struct {
+	Name  string    `json:"name"`
+	Key   string    `json:"key"`
+	Added time.Time `json:"added"`
+}
+
+// ClientApprove has a machine be a client.
+type ClientApprove struct {
+	Name string `json:"name"`
+	Key  string `json:"key"`
+}
+
+// ClientHello has the machine that sends it be a client, if someone invited it.
+type ClientHello struct {
+	Name  string `json:"name"`
+	Token string `json:"token"`
 }
 
 // Approve approves a machine that asks to join.
@@ -185,6 +212,31 @@ func (c *Client) SetCapabilities(ctx context.Context, name string, p Capabilitie
 // RemoveMachine removes a machine.
 func (c *Client) RemoveMachine(ctx context.Context, name string, p Remove) error {
 	return c.Call(ctx, "POST", "/v1/machines/"+url.PathEscape(name)+"/remove", p, nil)
+}
+
+// Clients returns the machines whose commands may go to the cluster.
+func (c *Client) Clients(ctx context.Context) (clients []ClientMachine, err error) {
+	return clients, c.Call(ctx, "GET", "/v1/clients", nil, &clients)
+}
+
+// InviteClient returns a command that has a machine's commands go to the cluster.
+func (c *Client) InviteClient(ctx context.Context, p Invite) (i Invited, err error) {
+	return i, c.Call(ctx, "POST", "/v1/clients/invite", p, &i)
+}
+
+// ApproveClient has a machine be a client.
+func (c *Client) ApproveClient(ctx context.Context, p ClientApprove) (m ClientMachine, err error) {
+	return m, c.Call(ctx, "POST", "/v1/clients/approve", p, &m)
+}
+
+// RemoveClient has a machine not be a client anymore.
+func (c *Client) RemoveClient(ctx context.Context, name string) error {
+	return c.Call(ctx, "POST", "/v1/clients/"+url.PathEscape(name)+"/remove", nil, nil)
+}
+
+// JoinAsClient has this machine be a client.
+func (c *Client) JoinAsClient(ctx context.Context, p ClientHello) (m ClientMachine, err error) {
+	return m, c.Call(ctx, "POST", "/v1/clients/join", p, &m)
 }
 
 // Worker says how a machine that works for a leader is doing.

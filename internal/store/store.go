@@ -47,6 +47,12 @@ CREATE TABLE machines (
 	capabilities TEXT NOT NULL,
 	info TEXT NOT NULL
 );
+CREATE TABLE clients (
+	seq INTEGER PRIMARY KEY AUTOINCREMENT,
+	name TEXT NOT NULL UNIQUE,
+	key TEXT NOT NULL UNIQUE,
+	added INTEGER NOT NULL
+);
 `}
 
 var (
@@ -243,6 +249,46 @@ func (s *Store) SaveMachine(ctx context.Context, m Machine) error {
 // RemoveMachine removes a machine.
 func (s *Store) RemoveMachine(ctx context.Context, key string) error {
 	_, err := s.db.ExecContext(ctx, "DELETE FROM machines WHERE key = ?", key)
+	return err
+}
+
+// Client is a machine whose commands may go to the cluster.
+type Client struct {
+	Name string
+	// Key is its key's fingerprint.
+	Key   string
+	Added time.Time
+}
+
+// Clients returns the clients, the oldest first.
+func (s *Store) Clients(ctx context.Context) ([]Client, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT name, key, added FROM clients ORDER BY seq")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var clients []Client
+	for rows.Next() {
+		var c Client
+		var added int64
+		if err := rows.Scan(&c.Name, &c.Key, &added); err != nil {
+			return nil, err
+		}
+		c.Added = date(added)
+		clients = append(clients, c)
+	}
+	return clients, rows.Err()
+}
+
+// AddClient adds a client.
+func (s *Store) AddClient(ctx context.Context, c Client) error {
+	_, err := s.db.ExecContext(ctx, "INSERT INTO clients (name, key, added) VALUES (?, ?, ?)", c.Name, c.Key, millis(c.Added))
+	return err
+}
+
+// RemoveClient removes a client.
+func (s *Store) RemoveClient(ctx context.Context, key string) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM clients WHERE key = ?", key)
 	return err
 }
 

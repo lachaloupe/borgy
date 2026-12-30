@@ -36,7 +36,7 @@ type JobArgs struct {
 	//cli:alias=e
 	Env []string
 
-	// Directory to run the command in: by default, this one, or the image's own, or the home directory for a command that --on, --need or --everywhere may send to another machine.
+	// Directory to run the command in: by default, this one, or the image's own, or the home directory for a command that may go to another machine, as --on, --need, --everywhere or another context has it.
 	//cli:alias=w
 	Dir string
 
@@ -62,9 +62,10 @@ type JobArgs struct {
 	Label []string
 }
 
-func (args JobArgs) spec() (job.Spec, error) {
+// spec is the job, for this machine's own cluster or for another, remote.
+func (args JobArgs) spec(remote bool) (job.Spec, error) {
 	s := job.Spec{Image: args.Image, Command: args.Command, Dir: args.Dir, CPU: int64(args.CPU*1000 + 0.5), Mem: int64(args.Mem), Machine: args.On, Needs: args.Need}
-	elsewhere := args.On != "" || len(args.Need) > 0 || args.Everywhere
+	elsewhere := remote || args.On != "" || len(args.Need) > 0 || args.Everywhere
 	switch {
 	case s.Image != "":
 	case elsewhere && s.Dir != "" && !filepath.IsAbs(s.Dir):
@@ -99,13 +100,23 @@ func (args JobArgs) spec() (job.Spec, error) {
 	return s, s.Check()
 }
 
-func submit(ctx context.Context, args JobArgs) (*api.Client, job.Job, error) {
-	var j job.Job
-	spec, err := args.spec()
+// prepare returns the job, and the cluster that it goes to.
+func (args JobArgs) prepare(ctx context.Context) (job.Spec, *api.Client, error) {
+	cluster, err := current(ctx)
 	if err != nil {
-		return nil, j, err
+		return job.Spec{}, nil, err
+	}
+	spec, err := args.spec(cluster != nil)
+	if err != nil {
+		return spec, nil, err
 	}
 	c, err := connect(ctx)
+	return spec, c, err
+}
+
+func submit(ctx context.Context, args JobArgs) (*api.Client, job.Job, error) {
+	var j job.Job
+	spec, c, err := args.prepare(ctx)
 	if err != nil {
 		return nil, j, err
 	}
@@ -195,11 +206,7 @@ func logs(ctx context.Context, c *api.Client, id string, p *api.Logs) (job.Job, 
 // RunJobSubmit submits a job, and prints its ID, or with --everywhere, that of each job and its machine.
 func RunJobSubmit(ctx context.Context, args JobArgs) error {
 	if args.Everywhere {
-		spec, err := args.spec()
-		if err != nil {
-			return err
-		}
-		c, err := connect(ctx)
+		spec, c, err := args.prepare(ctx)
 		if err != nil {
 			return err
 		}

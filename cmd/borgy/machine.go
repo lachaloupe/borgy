@@ -149,6 +149,14 @@ type JoinArgs struct {
 	Token string
 }
 
+// leaderAddress is where HOST or HOST:PORT is.
+func leaderAddress(s string) string {
+	if _, _, err := net.SplitHostPort(s); err != nil {
+		return net.JoinHostPort(strings.Trim(s, "[]"), "2017")
+	}
+	return s
+}
+
 // RunJoin has this machine run jobs for a leader on another, as you, or as root with sudo.
 // borgy machine add, on the leader, says how to install borgy and join at once.
 func RunJoin(ctx context.Context, args JoinArgs) error {
@@ -159,11 +167,7 @@ func RunJoin(ctx context.Context, args JoinArgs) error {
 	if err := identity.CheckKey(args.Key); err != nil {
 		return err
 	}
-	address := args.Leader
-	if _, _, err := net.SplitHostPort(address); err != nil {
-		address = net.JoinHostPort(strings.Trim(address, "[]"), "2017")
-	}
-	config := &worker.Config{Address: address, Key: args.Key, Token: args.Token}
+	config := &worker.Config{Address: leaderAddress(args.Leader), Key: args.Key, Token: args.Token}
 	old, err := worker.ReadConfig(dir)
 	if err != nil {
 		return err
@@ -199,7 +203,7 @@ func unused(ctx context.Context, dir string) error {
 	if has, err := leader.HasCluster(dir); err != nil || !has {
 		return err
 	}
-	c, err := connect(ctx)
+	c, err := connectLocal(ctx)
 	if err != nil {
 		return err
 	}
@@ -239,7 +243,7 @@ func restart(ctx context.Context, dir string) error {
 
 // joined waits for the leader to take this machine, or to say that someone must approve it.
 func joined(ctx context.Context) error {
-	c, err := connect(ctx)
+	c, err := connectLocal(ctx)
 	if err != nil {
 		return err
 	}

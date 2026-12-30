@@ -132,6 +132,38 @@ main() {
 	refused 'this machine works for' 'a command there starts borgy again' $pi borgy job list
 	has back 'then it runs' $leader timeout 30 borgy job logs --follow "$id"
 
+	# A laptop, which pi is now, uses the cluster without running its jobs: approval as a worker isn't enough.
+	leaderkey=$($pi grep -o 'SHA256:[^\"]*' /root/.local/share/borgy/worker.json)
+	has 'has yet to approve this machine' 'a machine that nobody approved as a client' $pi borgy context add --key "$leaderkey" home leader
+	refused 'may not use this cluster' 'it can do nothing' $pi borgy job list
+	approve=$($pi borgy context add --key "$leaderkey" home leader | grep 'borgy client approve')
+	# shellcheck disable=SC2086 # the command is several words
+	ok 'approve it' $leader $approve
+	has server 'its commands go to the cluster' $pi borgy job run --on server hostname
+	has '/root leader' 'by default, on the leader, in the home directory' $pi borgy job run -- sh -c 'echo $(pwd) $(hostname)'
+	refused 'from the root' 'a relative directory' $pi borgy job run --dir x pwd
+	refused 'this machine works for' 'and with --context local, stay there' $pi borgy --context local job list
+	has '* home leader:2017' 'the contexts' sh -c "$pi borgy context list | tr -s ' '"
+	id=$($pi borgy job submit --on server sh -c 'i=0; while [ $i -lt 60 ]; do echo $i; i=$((i + 1)); sleep 0.1; done')
+	(sleep 2; $leader borgy daemon stop; sleep 1; $leader borgy job list) >/dev/null 2>&1 &
+	ok 'it goes on while the leader restarts' [ "$($pi timeout 60 borgy job logs --follow "$id")" = "$(seq 0 59)" ]
+	wait
+	until_ok listed '^server online'
+	has 'long over' 'output for longer than a request may take' $pi borgy job run sh -c 'sleep 12; echo long over'
+	forever=$($pi borgy job submit sleep 1000)
+	$pi timeout 60 borgy job logs --follow "$forever" >/dev/null 2>/tmp/borgy-e2e-cut &
+	cut=$!
+	sleep 1
+	ok 'remove it' $leader borgy client remove pi
+	wait $cut
+	ok 'what it had open ends' [ $? -eq 1 ]
+	has 'may not use this cluster' 'as it says' cat /tmp/borgy-e2e-cut
+	rm -f /tmp/borgy-e2e-cut
+	has stopped 'its jobs stay' $leader borgy job stop "$forever"
+	has 'commands go to leader' 'one line does all of it' $pi sh -c "$($leader borgy client add --address leader 2>/dev/null)"
+	has '^pi ' 'the client' sh -c "$leader borgy client list | sed 's/^/^/'"
+	ok 'forget them' $pi sh -c 'borgy context remove leader && borgy context remove home'
+
 	# Machines leave.
 	has 'works for itself' 'leave' $pi borgy leave
 	has pi 'it has jobs of its own again' $pi borgy job run hostname

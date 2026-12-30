@@ -55,7 +55,7 @@ func (l *Leader) handler() http.Handler {
 
 	handle("GET /v1/machines", func(*http.Request) (any, error) { return l.listMachines(), nil })
 	handle("POST /v1/machines/invite", func(r *http.Request) (any, error) {
-		return with(r, func(p api.Invite) (any, error) { return l.invite(r.Context(), p) })
+		return with(r, func(p api.Invite) (any, error) { return l.invite(r.Context(), p, false) })
 	})
 	handle("POST /v1/machines/approve", func(r *http.Request) (any, error) {
 		return with(r, func(p api.Approve) (any, error) { return l.approve(r.Context(), p) })
@@ -67,6 +67,16 @@ func (l *Leader) handler() http.Handler {
 		return with(r, func(p api.Remove) (any, error) {
 			return struct{}{}, l.remove(r.Context(), r.PathValue("name"), p.Force)
 		})
+	})
+	handle("GET /v1/clients", func(*http.Request) (any, error) { return l.listClients(), nil })
+	handle("POST /v1/clients/invite", func(r *http.Request) (any, error) {
+		return with(r, func(p api.Invite) (any, error) { return l.invite(r.Context(), p, true) })
+	})
+	handle("POST /v1/clients/approve", func(r *http.Request) (any, error) {
+		return with(r, func(p api.ClientApprove) (any, error) { return l.approveClient(r.Context(), p) })
+	})
+	handle("POST /v1/clients/{name}/remove", func(r *http.Request) (any, error) {
+		return struct{}{}, l.removeClient(r.Context(), r.PathValue("name"))
 	})
 	handle("/", func(r *http.Request) (any, error) {
 		return nil, api.Error{Status: http.StatusNotImplemented, Message: fmt.Sprintf("this borgy doesn't know %s %s: if it is of another version, stop it with borgy daemon stop, as jobs go on, and the next command starts another", r.Method, r.URL.Path)}

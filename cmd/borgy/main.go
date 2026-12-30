@@ -19,6 +19,10 @@ type BorgyArgs struct {
 	//cli:default?=$XDG_DATA_HOME/borgy
 	//cli:default=$HOME/.local/share/borgy
 	Home string
+
+	// Cluster that the command is for, as borgy context list shows them, or local for this machine's own: by default, the one that borgy context switch chose.
+	//cli:default?=$BORGY_CONTEXT
+	Context string
 }
 
 // Borgy runs jobs on a virtual cluster of any machines.
@@ -42,6 +46,18 @@ var CLI = cli.Command{
 			{Name: "approve", Handler: RunMachineApprove},
 			{Name: "capabilities", Handler: RunMachineCapabilities},
 			{Name: "remove", Handler: RunMachineRemove},
+		}},
+		{Name: "client", Help: "Has other machines, such as a laptop, use this cluster without running its jobs.", Commands: []*cli.Command{
+			{Name: "add", Handler: RunClientAdd},
+			{Name: "list", Handler: RunClientList},
+			{Name: "approve", Handler: RunClientApprove},
+			{Name: "remove", Handler: RunClientRemove},
+		}},
+		{Name: "context", Help: "Chooses the cluster that commands go to.", Commands: []*cli.Command{
+			{Name: "add", Handler: RunContextAdd},
+			{Name: "list", Handler: RunContextList},
+			{Name: "switch", Handler: RunContextSwitch},
+			{Name: "remove", Handler: RunContextRemove},
 		}},
 		{Name: "join", Handler: RunJoin},
 		{Name: "leave", Handler: RunLeave},
