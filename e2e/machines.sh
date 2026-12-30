@@ -26,13 +26,17 @@ case $(docker run --rm $image uname -m) in
 x86_64) other=arm64 otherwise=aarch64 ;;
 *) other=amd64 otherwise=x86_64 ;;
 esac
-machine mirror --init=true -v "$PWD/bin/cover/release/borgy:/borgy:ro" $image sh -ec '
+machine mirror --init=true -v "$PWD/bin/cover/release/borgy:/borgy:ro" -v "$PWD/bin/cover/next/borgy:/next:ro" $image sh -ec '
+	mkdir -p /www/v1.2.4
+	cd /www/v1.2.4
+	for p in linux-amd64 linux-arm64; do cp /next borgy-$p; done
+	sha256sum borgy-* >SHA256SUMS
 	mkdir -p /www/v1.2.3
 	cd /www/v1.2.3
 	for p in linux-amd64 linux-arm64; do cp /borgy borgy-$p; done
 	sha256sum borgy-* >SHA256SUMS
 	exec busybox httpd -f -p 80 -h /www'
-machine leader --init=true -v "$PWD/bin/cover/release/borgy:/usr/local/bin/borgy:ro" -e BORGY_RELEASES=http://mirror $image sleep infinity
+machine leader --init=true -v "$PWD/bin/cover/release/borgy:/usr/local/bin/borgy:ro" -v "$PWD/bin/cover/next/borgy:/next/borgy:ro" -e BORGY_RELEASES=http://mirror $image sleep infinity
 machine server $image
 machine pi --init=true $image sleep infinity
 
@@ -208,6 +212,28 @@ main() {
 	has 'commands go to leader' 'one line does all of it' $pi sh -c "$($leader borgy client add --address leader 2>/dev/null)"
 	has '^pi ' 'the client' sh -c "$leader borgy client list | sed 's/^/^/'"
 	ok 'forget them' $pi sh -c 'borgy context remove leader && borgy context remove home'
+
+	# Once the leader is upgraded, it upgrades its machines, and jobs go on.
+	until_ok listed '^pi online'
+	until_ok listed '^server online v1.2.3'
+	id=$($leader borgy job submit --on server sh -c 'i=0; while [ $i -lt 200 ]; do echo $i; i=$((i + 1)); sleep 0.1; done; umask')
+	has 'automatic upgrades are off' 'not by itself' $leader borgy machine upgrade --automatic off
+	$leader borgy daemon stop
+	has 'v1.2.4' 'the next version' $leader /next/borgy machine list
+	until_ok listed '^server online v1.2.3'
+	until_ok listed '^pi online v1.2.3'
+	pid=$($server systemctl show --property MainPID borgy)
+	has 'to v1.2.4, one at a time: server' 'upgrade one' $leader borgy machine upgrade server
+	until_ok listed '^server online v1.2.4 [0-9]'
+	ok 'its borgy is another' $server sh -c '[ "$(borgy version)" = v1.2.4 ]'
+	ok 'in the same process' [ "$($server systemctl show --property MainPID borgy)" = "$pid" ]
+	ok 'nothing is left of the other' $server sh -c '[ ! -e /usr/local/bin/borgy.old ] && [ ! -e /root/.local/share/borgy/upgrade.json ]'
+	ok 'its job goes on, with all of its output' [ "$($leader timeout 60 borgy job logs --follow "$id")" = "$(seq 0 199; echo 0022)" ]
+	has 0022 'a job as before' $leader borgy job run --on server sh -c umask
+	ok 'not the other' listed '^pi online v1.2.3 '
+	has 'automatic upgrades are on' 'by itself' $leader borgy machine upgrade --automatic on
+	until_ok listed '^pi online v1.2.4 [0-9]'
+	has 'nothing to upgrade' 'all are' $leader borgy machine upgrade
 
 	# Machines leave.
 	has 'works for itself' 'leave' $pi borgy leave

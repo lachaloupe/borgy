@@ -71,6 +71,9 @@ func (l *Leader) handler() http.Handler {
 	handle("POST /v1/machines/invite", func(r *http.Request) (any, error) {
 		return with(r, func(p api.Invite) (any, error) { return l.invite(r.Context(), p, false) })
 	})
+	handle("POST /v1/machines/upgrade", func(r *http.Request) (any, error) {
+		return with(r, func(p api.Upgrade) (any, error) { return l.askUpgrades(r.Context(), p) })
+	})
 	handle("POST /v1/machines/approve", func(r *http.Request) (any, error) {
 		return with(r, func(p api.Approve) (any, error) { return l.approve(r.Context(), p) })
 	})

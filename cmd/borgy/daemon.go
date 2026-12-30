@@ -20,6 +20,7 @@ import (
 
 	"github.com/lachaloupe/borgy/internal/api"
 	"github.com/lachaloupe/borgy/internal/leader"
+	"github.com/lachaloupe/borgy/internal/release"
 	"github.com/lachaloupe/borgy/internal/runner"
 	"github.com/lachaloupe/borgy/internal/service"
 	"github.com/lachaloupe/borgy/internal/worker"
@@ -59,7 +60,8 @@ func RunDaemonRun(ctx context.Context) error {
 	defer unnotify()
 	exe, err := runDaemon(ctx, dir, umask)
 	// Whatever the signal interrupted, such as its start.
-	if ctx.Err() != nil && parent.Err() == nil && exe != "" {
+	asked := ctx.Err() != nil && parent.Err() == nil && exe != ""
+	if asked || errors.Is(err, worker.ErrRestart) {
 		// The same process, for whatever started it to see no difference.
 		syscall.Umask(umask)
 		return syscall.Exec(exe, append([]string{exe}, os.Args[1:]...), os.Environ())
@@ -84,7 +86,7 @@ func runDaemon(ctx context.Context, dir string, umask int) (exe string, err erro
 		return "", err
 	}
 	dirs, socket := runner.Dirs(filepath.Join(dir, leader.JobsDir)), filepath.Join(dir, socketFile)
-	local := &runner.Local{Command: runner.Command{Dirs: dirs, Exe: exe, Umask: umask}, Docker: runner.Docker{Dirs: dirs}}
+	local := &runner.Local{Command: runner.Command{Dirs: dirs, Exe: exe, Umask: umask}, Docker: runner.Docker{Dirs: dirs}, Version: release.Version(cli.Version)}
 	config, err := worker.ReadConfig(dir)
 	if err != nil {
 		return "", err

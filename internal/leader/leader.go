@@ -118,6 +118,7 @@ func Run(ctx context.Context, home, socket, version string, local *runner.Local)
 		return err
 	}
 	l.jobs.Go(l.keepOpen)
+	l.jobs.Go(l.keepUpgraded)
 	ln, err := api.ListenUnix(socket)
 	if err != nil {
 		return err

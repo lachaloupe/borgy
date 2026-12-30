@@ -30,7 +30,7 @@ borgy job submit --everywhere sh -c 'apt-get update && apt-get --yes upgrade'   
   borgy finds the system, `linux` or `darwin`, the processor, `amd64` or `arm64`, `docker`, and `gpu`.
   `borgy machine capabilities pi --add tv` adds others.
 - `--everywhere`, with `borgy job submit`: one job for each machine that could run it.
-  A machine that is offline, or that has yet to be upgraded, runs its own later.
+  A machine that is offline, or that has yet to be [upgraded](#upgrades), runs its own later.
 - Otherwise, an image runs on the first machine that has Docker, its volumes and enough left, and a command on the leader's machine, in the current directory.
   An image with a directory of the machine, such as `--volume .:/src`, is on the leader's too.
   A command that may go elsewhere runs in the home directory there, or `--dir`.
@@ -84,5 +84,23 @@ For others, or for macOS, which has no release yet, copy the files of its releas
 
 ## Upgrades
 
-Upgrade the leader first, then run the line of `borgy machine add` again on each machine: it keeps its name, and its jobs go on.
-Until then, new jobs may be refused there, with the reason.
+Upgrade the leader, and it upgrades its machines, those that are offline once they are back.
+Jobs go on, but a command in one, or a port that leads to one, is cut off.
+
+- It goes one machine at a time, and waits for each to be back.
+- A machine only takes a borgy that runs there and says the right version.
+  If the new one can't reach the leader within two minutes, or fails three times, the machine goes back to the one before.
+- If a machine goes back, or isn't back after five minutes, the leader leaves the others as they are.
+  `borgy machine list` says why, and `borgy machine upgrade` tries again.
+
+`borgy machine upgrade --automatic off` has it wait for you: `borgy machine upgrade pi` then upgrades one, and `borgy machine upgrade` all.
+Until a machine is upgraded, new jobs may be refused there, with the reason.
+
+The machines follow the leader's version, so they go back with it too.
+A leader that isn't from a release upgrades none: run the line of `borgy machine add` there again, and the machine keeps its name and its jobs.
+[Clients](contexts.md) aren't upgraded either: run the line of `borgy client add` there again.
+
+## Back to an older version
+
+An upgrade that changes the leader's database first copies it, next to it, such as `borgy.db.v1`.
+For an older borgy to have it back, stop borgy, put the copy in the place of `borgy.db`, and start the older one: it doesn't know of the jobs since.

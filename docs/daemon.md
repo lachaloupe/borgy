@@ -13,7 +13,7 @@ borgy daemon uninstall   # its directory stays
 ```
 
 Jobs go on through all of these.
-`borgy daemon restart` has it be the new version after an upgrade.
+`borgy daemon restart` has it be the new version after an upgrade, and a leader then [upgrades its machines](machines.md#upgrades).
 
 ## Who it runs as
 

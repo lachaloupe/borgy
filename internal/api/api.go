@@ -16,6 +16,7 @@
 //	POST /v1/machines/{name}/pause         for the Machine, which gets no more jobs
 //	POST /v1/machines/{name}/resume        for the Machine
 //	POST /v1/machines/{name}/remove        a Remove
+//	POST /v1/machines/upgrade              an Upgrade, for an Upgrading
 //
 //	POST /v1/services                 a job.ServiceSpec, for the Service: a new one, or a change to the one of that name
 //	GET  /v1/services                 for some Service
@@ -108,6 +109,11 @@ type Machine struct {
 	FreeGPU int          `json:"free_gpu,omitempty"`
 	// Paused is whether it gets no more jobs.
 	Paused bool `json:"paused,omitempty"`
+	// Version is that of its borgy, and Next the one that it is being upgraded to.
+	Version string `json:"version,omitempty"`
+	Next    string `json:"next,omitempty"`
+	// Problem is why it couldn't be upgraded, if so.
+	Problem string `json:"problem,omitempty"`
 }
 
 // Service is a service, and how it is doing.
@@ -208,6 +214,22 @@ type Capabilities struct {
 	Remove []string `json:"remove,omitempty"`
 }
 
+// Upgrade has machines run the leader's version of borgy.
+type Upgrade struct {
+	// Machine is one, or empty for all.
+	Machine string `json:"machine,omitempty"`
+	// Automatic, if it is there, has the leader do it by itself from now on, or not, rather than now.
+	Automatic *bool `json:"automatic,omitempty"`
+}
+
+// Upgrading is what machines are upgraded to.
+type Upgrading struct {
+	Version   string `json:"version"`
+	Automatic bool   `json:"automatic"`
+	// Machines are those that have yet to be.
+	Machines []string `json:"machines"`
+}
+
 // Remove removes a machine.
 type Remove struct {
 	// Force has its jobs be lost, if it has some.
@@ -270,6 +292,11 @@ func (c *Client) Approve(ctx context.Context, p Approve) (m Machine, err error) 
 // SetCapabilities changes a machine's capabilities.
 func (c *Client) SetCapabilities(ctx context.Context, name string, p Capabilities) (m Machine, err error) {
 	return m, c.Call(ctx, "POST", "/v1/machines/"+url.PathEscape(name)+"/capabilities", p, &m)
+}
+
+// UpgradeMachines has machines run the leader's version of borgy, one at a time.
+func (c *Client) UpgradeMachines(ctx context.Context, p Upgrade) (u Upgrading, err error) {
+	return u, c.Call(ctx, "POST", "/v1/machines/upgrade", p, &u)
 }
 
 // PauseMachine has a machine get no more jobs, or some again.

@@ -89,7 +89,7 @@ run/e2e/machines.sh: e2e-build
 
 e2e-build:
 	rm -rf cov/e2e cov/shared && mkdir -p cov/e2e cov/shared
-	$(GO) sh -ec 'go build $(COVER) -o bin/cover/ ./cmd/...; go build $(COVER) -ldflags "-X github.com/lachaloupe/cli.Version=v1.2.3" -o bin/cover/release/ ./cmd/...'
+	$(GO) sh -ec 'go build $(COVER) -o bin/cover/ ./cmd/...; go build $(COVER) -ldflags "-X github.com/lachaloupe/cli.Version=v1.2.3" -o bin/cover/release/ ./cmd/...; go build $(COVER) -ldflags "-X github.com/lachaloupe/cli.Version=v1.2.4" -o bin/cover/next/ ./cmd/...'
 
 # docker.sh runs jobs in the host's Docker.
 DOCKER_SOCKET ?= /var/run/docker.sock

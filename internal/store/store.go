@@ -19,7 +19,8 @@ import (
 var migrations = []string{`
 CREATE TABLE cluster (
 	id TEXT NOT NULL,
-	listen TEXT NOT NULL DEFAULT ''
+	listen TEXT NOT NULL DEFAULT '',
+	upgrades INTEGER NOT NULL DEFAULT 1
 );
 INSERT INTO cluster (id) VALUES (lower(hex(randomblob(8))));
 CREATE TABLE jobs (
@@ -98,20 +99,25 @@ func Open(path string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	s := &Store{db: db}
-	if err := s.migrate(); err != nil {
+	if err := s.migrate(path); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return s, nil
 }
 
-func (s *Store) migrate() error {
+func (s *Store) migrate(path string) error {
 	var version int
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
 	if version > len(migrations) {
 		return fmt.Errorf("a newer borgy made it: its version is %d, and this borgy knows %d", version, len(migrations))
+	}
+	if version > 0 && version < len(migrations) {
+		if err := s.backup(fmt.Sprintf("%s.v%d", path, version)); err != nil {
+			return fmt.Errorf("back it up before an upgrade: %w", err)
+		}
 	}
 	for ; version < len(migrations); version++ {
 		tx, err := s.db.Begin()
@@ -127,6 +133,19 @@ func (s *Store) migrate() error {
 		}
 	}
 	return s.db.QueryRow("SELECT id FROM cluster").Scan(&s.Cluster)
+}
+
+// backup copies the database to a file, for the borgy before to have it back.
+func (s *Store) backup(path string) error {
+	tmp := path + ".tmp"
+	// SQLite takes a file that is there only if it is empty, and nobody else may read it.
+	if err := os.WriteFile(tmp, nil, 0o600); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec("VACUUM INTO ?", tmp); err != nil {
+		return errors.Join(err, os.Remove(tmp))
+	}
+	return os.Rename(tmp, path)
 }
 
 // Close closes the database.
@@ -382,6 +401,17 @@ func (s *Store) Listen(ctx context.Context) (address string, err error) {
 // SetListen has the leader listen on another address.
 func (s *Store) SetListen(ctx context.Context, address string) error {
 	_, err := s.db.ExecContext(ctx, "UPDATE cluster SET listen = ?", address)
+	return err
+}
+
+// Upgrades says if the leader upgrades its machines by itself.
+func (s *Store) Upgrades(ctx context.Context) (on bool, err error) {
+	return on, s.db.QueryRowContext(ctx, "SELECT upgrades FROM cluster").Scan(&on)
+}
+
+// SetUpgrades has the leader upgrade its machines by itself, or not.
+func (s *Store) SetUpgrades(ctx context.Context, on bool) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE cluster SET upgrades = ?", on)
 	return err
 }
 

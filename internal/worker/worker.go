@@ -126,27 +126,46 @@ type worker struct {
 	config *Config
 	id     *identity.Identity
 	runner *runner.Local
+	// home is the directory of the machine's cluster, exe borgy's file, and version its own.
+	home, exe, version string
+	// restart has Run return for another borgy to take its place.
+	restart func()
 	// retry is how long to wait before connecting again.
 	retry time.Duration
+
+	// unsettled ends the trial of a new borgy, if there is one, unless it connects before.
+	unsettled *time.Timer
 
 	mu    sync.Mutex
 	state api.Worker
 }
 
 // Run works for a leader until ctx ends: its jobs go on.
+// The error is ErrRestart if borgy's file, which is the runner's, is another now, or is again the one before.
 func Run(ctx context.Context, home, socket string, c *Config, r *runner.Local) error {
 	id, err := identity.Load(filepath.Join(home, KeyFile))
 	if err != nil {
 		return err
 	}
-	w := &worker{config: c, id: id, runner: r, retry: retry}
+	w := &worker{config: c, id: id, runner: r, home: home, exe: r.Command.Exe, version: r.Version, retry: retry}
+	unsettled, err := w.began()
+	if err != nil {
+		return err
+	}
 	w.set(api.Offline, "", "it connects")
 	ln, err := api.ListenUnix(socket)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithCancel(ctx)
+	parent := ctx
+	ctx, stop := context.WithCancelCause(ctx)
+	cancel := func() { stop(nil) }
 	defer cancel()
+	w.restart = func() { stop(ErrRestart) }
+	if unsettled {
+		w.unsettled = time.AfterFunc(settleTime, func() { stop(w.goBack("it didn't connect to the leader")) })
+		defer w.unsettled.Stop()
+	}
 	served := make(chan error, 1)
 	go func() {
 		defer cancel()
@@ -173,7 +192,11 @@ func Run(ctx context.Context, home, socket string, c *Config, r *runner.Local) e
 		case <-time.After(w.retry):
 		}
 	}
-	return <-served
+	err = <-served
+	if cause := context.Cause(ctx); parent.Err() == nil && cause != nil && !errors.Is(cause, context.Canceled) {
+		return cause
+	}
+	return err
 }
 
 func (w *worker) set(state api.MachineState, name, problem string) {
@@ -245,17 +268,41 @@ func (w *worker) connect(ctx context.Context) error {
 		return err
 	}
 	conn.SetDeadline(time.Time{})
+	if w.unsettled != nil && w.unsettled.Stop() {
+		w.settled()
+	}
 	name = resp.Header.Get(NameHeader)
 	// The jobs of a cluster have its ID.
-	r := &runner.Local{Command: w.runner.Command, Docker: runner.Docker{Dirs: w.runner.Docker.Dirs, Cluster: resp.Header.Get(ClusterHeader)}}
+	r := &runner.Local{Command: w.runner.Command, Docker: runner.Docker{Dirs: w.runner.Docker.Dirs, Cluster: resp.Header.Get(ClusterHeader)}, Version: w.version}
 	w.set(api.Online, name, "")
 	slog.Info("connected", "leader", w.config.Address, "name", name)
 	ln := newOnce(&buffered{conn, in})
-	err = api.Serve(ctx, ln, &http.Server{Handler: Handler(r, r.Command.Dirs), Protocols: Protocols(), HTTP2: received()})
+	err = api.Serve(ctx, ln, &http.Server{Handler: w.handler(Handler(r, r.Command.Dirs)), Protocols: Protocols(), HTTP2: received()})
 	if err == nil || errors.Is(err, net.ErrClosed) {
 		err = errors.New("the connection ended")
 	}
 	return err
+}
+
+// handler answers the leader's requests: those about jobs, and to upgrade borgy.
+func (w *worker) handler(jobs http.Handler) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/", jobs)
+	internal := func(error) int { return http.StatusInternalServerError }
+	mux.HandleFunc("POST /v1/upgrade", api.Handle(internal, func(r *http.Request) (any, error) {
+		var p upgradeParams
+		if err := api.Body(r, &p); err != nil {
+			return nil, err
+		}
+		if err := w.upgrade(r.Context(), p.Version); err != nil {
+			slog.Error("upgrade", "to", p.Version, "error", err)
+			return nil, err
+		}
+		// The answer goes first.
+		time.AfterFunc(500*time.Millisecond, w.restart)
+		return struct{}{}, nil
+	}))
+	return mux
 }
 
 type outputParams struct {

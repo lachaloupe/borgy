@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -88,6 +89,45 @@ func TestNewer(t *testing.T) {
 	s.Close()
 	if _, err := Open(path); err == nil {
 		t.Error("opened a newer database")
+	}
+}
+
+// An upgrade leaves the database as it was in another file, which the borgy before can use.
+func TestBackup(t *testing.T) {
+	all := migrations
+	defer func() { migrations = all }()
+	path := filepath.Join(t.TempDir(), "db")
+	s := open(t, path)
+	if err := s.Add(t.Context(), job.Job{ID: "a", State: job.Queued}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	migrations = append(all[:len(all):len(all)], "ALTER TABLE cluster ADD COLUMN x TEXT;")
+	s = open(t, path)
+	if _, err := s.db.Exec("UPDATE cluster SET x = 'y'"); err != nil {
+		t.Error(err)
+	}
+	old := fmt.Sprintf("%s.v%d", path, len(all))
+	if info, err := os.Stat(old); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("got %v, %v", info, err)
+	}
+	migrations = all
+	if j, err := open(t, old).Get(t.Context(), "a"); err != nil || j.ID != "a" {
+		t.Errorf("got %+v, %v", j, err)
+	}
+}
+
+func TestSetUpgrades(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "db"))
+	for _, want := range []bool{true, false} {
+		if on, err := s.Upgrades(t.Context()); err != nil || on != want {
+			t.Errorf("got %v, %v", on, err)
+		}
+		if err := s.SetUpgrades(t.Context(), false); err != nil {
+			t.Error(err)
+		}
 	}
 }
 

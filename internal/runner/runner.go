@@ -69,6 +69,8 @@ type Runner interface {
 type Local struct {
 	Command
 	Docker
+	// Version is this borgy's.
+	Version string
 }
 
 func (l *Local) of(j job.Job) Runner {
@@ -97,6 +99,8 @@ type Info struct {
 	Mem int64 `json:"mem"`
 	// Protocol is what the machine's borgy knows of the leader's requests: it refuses what it doesn't know in them.
 	Protocol int `json:"protocol,omitempty"`
+	// Version is that of its borgy: a release, or devel.
+	Version string `json:"version,omitempty"`
 	// GPUs are those that borgy can give to jobs.
 	GPUs []GPU `json:"gpus,omitempty"`
 	// Volumes is the directory of the volumes that nobody gave one to.
@@ -113,7 +117,7 @@ func (l *Local) Info(ctx context.Context) (Info, error) {
 	if err != nil {
 		return Info{}, err
 	}
-	i := Info{CPU: int64(runtime.NumCPU()) * 1000, Mem: mem, Protocol: Protocol, Volumes: l.Command.Dirs.Volumes(), Capabilities: []string{runtime.GOOS, runtime.GOARCH}, Lacks: map[string]string{}}
+	i := Info{CPU: int64(runtime.NumCPU()) * 1000, Mem: mem, Protocol: Protocol, Version: l.Version, Volumes: l.Command.Dirs.Volumes(), Capabilities: []string{runtime.GOOS, runtime.GOARCH}, Lacks: map[string]string{}}
 	var gpuErr error
 	var asked sync.WaitGroup
 	asked.Go(func() { i.GPUs, gpuErr = gpus(ctx) })

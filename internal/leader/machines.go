@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -57,6 +58,7 @@ type machine struct {
 	since time.Time
 	// removed has its jobs be lost.
 	removed bool
+	upgrade upgrade
 }
 
 // offline and gone stand for the runner of a machine that isn't there: as long as there is no status, nothing else is asked.
@@ -392,12 +394,15 @@ func (l *Leader) admit(ctx context.Context, key, address string, h worker.Hello)
 func (l *Leader) connect(w http.ResponseWriter, r *http.Request) {
 	key := identity.Peer(r.TLS)
 	var h worker.Hello
-	err := api.Body(r, &h)
+	// Not as strict as for others: after the leader goes back to an older borgy, it still has to tell the machines to.
+	err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<20)).Decode(&h)
 	switch {
 	case key == "":
 		err = errNoKey
 	case r.Header.Get("Upgrade") != worker.Protocol:
 		err = api.Error{Status: http.StatusUpgradeRequired, Message: "a worker must ask for " + worker.Protocol}
+	case err != nil:
+		err = api.Refuse(err)
 	}
 	var m *machine
 	if err == nil {
@@ -496,6 +501,7 @@ func (l *Leader) describe(m *machine) api.Machine {
 		GPUs: m.Info.GPUs, FreeGPU: len(m.freeGPUs()),
 		Capabilities: slices.Compact(capabilities),
 		Paused:       m.Paused,
+		Version:      m.Info.Version, Next: m.upgrade.next, Problem: m.upgrade.problem,
 	}
 }
 
@@ -512,7 +518,7 @@ func (l *Leader) listMachines() []api.Machine {
 			Name: p.hello.Name, Key: key, State: api.Pending, Address: p.address,
 			CPU: p.hello.Info.CPU, FreeCPU: p.hello.Info.CPU, Mem: p.hello.Info.Mem, FreeMem: p.hello.Info.Mem,
 			GPUs: p.hello.Info.GPUs, FreeGPU: len(p.hello.Info.GPUs),
-			Capabilities: p.hello.Info.Capabilities,
+			Capabilities: p.hello.Info.Capabilities, Version: p.hello.Info.Version,
 		})
 	}
 	slices.SortFunc(pending, func(a, b api.Machine) int { return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Key, b.Key)) })

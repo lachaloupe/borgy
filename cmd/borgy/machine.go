@@ -62,17 +62,74 @@ func RunMachineList(ctx context.Context) error {
 		return err
 	}
 	w := tabwriter.NewWriter(cli.Stdout(ctx), 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "NAME\tSTATE\tFREE CPU\tFREE MEM\tFREE GPU\tCAPABILITIES\tADDRESS\tKEY")
+	fmt.Fprintln(w, "NAME\tSTATE\tVERSION\tFREE CPU\tFREE MEM\tFREE GPU\tCAPABILITIES\tADDRESS\tKEY")
 	for _, m := range machines {
 		cpu := func(n int64) string { return strconv.FormatFloat(float64(n)/1000, 'f', -1, 64) }
 		state := string(m.State)
 		if m.Paused {
 			state += ",paused"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s/%s\t%s/%s\t%s\t%s\t%s\t%s\n", m.Name, state, cpu(m.FreeCPU), cpu(m.CPU), Size(max(m.FreeMem, 0)), Size(m.Mem), gpus(m),
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s/%s\t%s/%s\t%s\t%s\t%s\t%s\n", m.Name, state, version(m), cpu(m.FreeCPU), cpu(m.CPU), Size(max(m.FreeMem, 0)), Size(m.Mem), gpus(m),
 			printable(strings.Join(m.Capabilities, ",")), cmp.Or(m.Address, "-"), cmp.Or(m.Key, "-"))
 	}
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	for _, m := range machines {
+		if m.Problem != "" {
+			fmt.Fprintf(cli.Stderr(ctx), "borgy: %s isn't upgraded: %s\n", m.Name, printable(m.Problem))
+		}
+	}
+	return nil
+}
+
+// version is a machine's, and the one that it is getting.
+func version(m api.Machine) string {
+	v := printable(cmp.Or(m.Version, "-"))
+	if m.Next != "" {
+		v += ">" + m.Next
+	}
+	return v
+}
+
+type MachineUpgradeArgs struct {
+	// Machine to upgrade: all of them by default.
+	//cli:arg
+	Machine string
+
+	// Whether the leader upgrades its machines by itself, on or off, instead of upgrading any now.
+	Automatic string
+}
+
+// RunMachineUpgrade has machines run the leader's version of borgy, one at a time, and again if one failed: their jobs go on.
+// The leader does it by itself, unless --automatic=off.
+func RunMachineUpgrade(ctx context.Context, args MachineUpgradeArgs) error {
+	p := api.Upgrade{Machine: args.Machine}
+	switch args.Automatic {
+	case "":
+	case "on", "off":
+		on := args.Automatic == "on"
+		p.Automatic = &on
+	default:
+		return fmt.Errorf("--automatic is on or off, not %q", args.Automatic)
+	}
+	c, err := connect(ctx)
+	if err != nil {
+		return err
+	}
+	u, err := c.UpgradeMachines(ctx, p)
+	if err != nil {
+		return err
+	}
+	switch {
+	case p.Automatic != nil:
+		_, err = fmt.Fprintf(cli.Stdout(ctx), "automatic upgrades are %s\n", args.Automatic)
+	case len(u.Machines) == 0:
+		_, err = fmt.Fprintf(cli.Stdout(ctx), "nothing to upgrade to %s\n", u.Version)
+	default:
+		_, err = fmt.Fprintf(cli.Stdout(ctx), "to %s, one at a time: %s\nborgy machine list says how it goes\n", u.Version, strings.Join(u.Machines, " "))
+	}
+	return err
 }
 
 // gpus says how many GPUs of a machine are free, and which it has.

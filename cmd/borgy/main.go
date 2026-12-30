@@ -58,6 +58,7 @@ var CLI = cli.Command{
 			{Name: "list", Handler: RunMachineList},
 			{Name: "approve", Handler: RunMachineApprove},
 			{Name: "capabilities", Handler: RunMachineCapabilities},
+			{Name: "upgrade", Handler: RunMachineUpgrade},
 			{Name: "pause", Handler: RunMachinePause},
 			{Name: "resume", Handler: RunMachineResume},
 			{Name: "remove", Handler: RunMachineRemove},

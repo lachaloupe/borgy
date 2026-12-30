@@ -1184,6 +1184,43 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 						},
 					},
 					{
+						Name: "upgrade",
+						Path: "/borgy/machine/upgrade",
+						Help: "RunMachineUpgrade has machines run the leader's version of borgy, one at a time, and again if one failed: their jobs go on.\nThe leader does it by itself, unless --automatic=off.",
+						Invoke: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+							s := MachineUpgradeArgs{}
+
+							if p := cmd.Args[0]; p.Value != nil {
+								s.Machine = p.Value.(string)
+							}
+
+							if p := cmd.Args[1]; p.Value != nil {
+								s.Automatic = p.Value.(string)
+							}
+
+							if err := (RunMachineUpgrade)(ctx, s); err != nil {
+								return ctx, err
+							}
+
+							ctx = context.WithValue(ctx, cli.Parent{}, "/borgy/machine/upgrade")
+							ctx = context.WithValue(ctx, cli.Args("/borgy/machine/upgrade"), s)
+							return ctx, nil
+						},
+						Args: []*cli.Arg{
+							{
+								Name:       "machine",
+								Type:       "string",
+								Help:       "Machine to upgrade: all of them by default.",
+								Positional: 1,
+							},
+							{
+								Name: "automatic",
+								Type: "string",
+								Help: "Whether the leader upgrades its machines by itself, on or off, instead of upgrading any now.",
+							},
+						},
+					},
+					{
 						Name: "pause",
 						Path: "/borgy/machine/pause",
 						Help: "RunMachinePause has a machine get no more jobs, even those that name it: those that it has go on, and services stay.",

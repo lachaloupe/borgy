@@ -60,12 +60,17 @@ type failure struct {
 	err error
 }
 
+// Version is a borgy's version, as cli has it: that of its release, or Devel.
+func Version(v string) string {
+	if !tag.MatchString(v) {
+		return Devel
+	}
+	return v
+}
+
 // New returns the builds of a version, that are kept in dir, and come from url if they aren't there.
 func New(dir, version, url string) *Builds {
-	if !tag.MatchString(version) {
-		version = Devel
-	}
-	return &Builds{Version: version, dir: dir, url: strings.TrimRight(url, "/"), client: http.Client{Timeout: 15 * time.Minute}, failed: map[string]failure{}}
+	return &Builds{Version: Version(version), dir: dir, url: strings.TrimRight(url, "/"), client: http.Client{Timeout: 15 * time.Minute}, failed: map[string]failure{}}
 }
 
 // File is the name of the build for a platform.
