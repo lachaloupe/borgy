@@ -466,10 +466,12 @@ func (l *Leader) wait(ctx context.Context, e *entry) (job.Job, error) {
 	}
 }
 
-// list returns the jobs that haven't ended, or all of them, the oldest first.
-func (l *Leader) list(ctx context.Context, all bool) ([]job.Job, error) {
+// list returns the jobs that haven't ended, or all of them, that have the labels, the oldest first.
+func (l *Leader) list(ctx context.Context, all bool, labels []string) ([]job.Job, error) {
+	list := l.store.Active
 	if all {
-		return l.store.All(ctx)
+		list = l.store.All
 	}
-	return l.store.Active(ctx)
+	jobs, err := list(ctx)
+	return slices.DeleteFunc(jobs, func(j job.Job) bool { return !j.Spec.Has(labels) }), err
 }

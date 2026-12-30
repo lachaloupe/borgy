@@ -21,6 +21,9 @@ Nothing needs to be set up: the first command starts a leader in the background,
 - `--dir`: a command runs in the current directory by default, and an image in its own.
 - `--env NAME=VALUE`, or `--env NAME` for the value it has here.
   Otherwise a command only gets the usual variables, such as `HOME` and `PATH`, from the leader, and an image its own.
+- `--label NAME=VALUE`, once or more: what the job is for, such as the agent and the session that submit it.
+  `borgy job list --label agent=claude` finds the jobs that have it.
+  They mean nothing to borgy, and whoever submits a job writes what they like: for a label to be proof, what checks the requests must require it.
 - `BORGY_JOB_ID`, its ID.
 - Nothing on its stdin.
 

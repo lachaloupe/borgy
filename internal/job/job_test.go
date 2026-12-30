@@ -22,9 +22,26 @@ func TestCheck(t *testing.T) {
 		"no name":           {Spec{Command: command, CPU: 1, Env: []string{"=a"}}, false},
 		"lines, image":      {Spec{Image: "i", CPU: 1, Env: []string{"a=b\nc=d"}}, false},
 		"comment as a name": {Spec{Image: "i", CPU: 1, Env: []string{"#a=b"}}, false},
+		"label":             {Spec{Command: command, CPU: 1, Labels: map[string]string{"a": "b=c d"}}, true},
+		"label's name":      {Spec{Command: command, CPU: 1, Labels: map[string]string{"a,b": ""}}, false},
+		"label's lines":     {Spec{Command: command, CPU: 1, Labels: map[string]string{"a": "b\nc"}}, false},
 	} {
 		if err := c.spec.Check(); (err == nil) != c.ok {
 			t.Errorf("%s: got %v", name, err)
+		}
+	}
+}
+
+func TestHas(t *testing.T) {
+	s := Spec{Labels: map[string]string{"agent": "it", "empty": ""}}
+	for want, all := range map[bool][][]string{
+		true:  {nil, {"agent"}, {"agent=it"}, {"empty="}, {"agent=it", "empty"}},
+		false: {{"agent="}, {"agent=i"}, {"other"}, {"agent=it", "other="}},
+	} {
+		for _, labels := range all {
+			if s.Has(labels) != want {
+				t.Errorf("%q: want %v", labels, want)
+			}
 		}
 	}
 }

@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -43,6 +45,10 @@ type JobArgs struct {
 
 	// Memory it needs, such as 512M or 4G: it waits for it, and with an image can't use more.
 	Mem Size
+
+	// Labels that say what it is for, NAME=VALUE, such as agent=claude: borgy job list shows them, and finds jobs by them.
+	//cli:alias=l
+	Label []string
 }
 
 func (args JobArgs) spec() (job.Spec, error) {
@@ -63,6 +69,16 @@ func (args JobArgs) spec() (job.Spec, error) {
 			v += "=" + value
 		}
 		s.Env = append(s.Env, v)
+	}
+	for _, label := range args.Label {
+		name, value, ok := strings.Cut(label, "=")
+		if _, twice := s.Labels[name]; !ok || twice {
+			return s, fmt.Errorf("the label %q isn't NAME=VALUE, or comes twice", label)
+		}
+		if s.Labels == nil {
+			s.Labels = map[string]string{}
+		}
+		s.Labels[name] = value
 	}
 	return s, s.Check()
 }
@@ -171,6 +187,10 @@ type JobListArgs struct {
 	// Show the jobs that ended too.
 	//cli:alias=a
 	All bool
+
+	// Show only the jobs with these labels: NAME=VALUE, or NAME for any value.
+	//cli:alias=l
+	Label []string
 }
 
 // RunJobList lists the jobs that run or wait.
@@ -179,26 +199,38 @@ func RunJobList(ctx context.Context, args JobListArgs) error {
 	if err != nil {
 		return err
 	}
-	jobs, err := c.List(ctx, args.All)
+	jobs, err := c.List(ctx, args.All, args.Label)
 	if err != nil {
 		return err
 	}
 	w := tabwriter.NewWriter(cli.Stdout(ctx), 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tSTATE\tEXIT\tTIME\tCPU\tMEM\tIMAGE\tCOMMAND")
+	fmt.Fprintln(w, "ID\tSTATE\tEXIT\tTIME\tCPU\tMEM\tLABELS\tIMAGE\tCOMMAND")
 	for _, j := range jobs {
-		code, mem, image := "-", "-", "-"
+		code, mem, labels, image := "-", "-", "-", "-"
 		if j.State.Ended() && j.State != job.Lost {
 			code = strconv.Itoa(j.ExitCode)
 		}
 		if j.Spec.Mem > 0 {
 			mem = Size(j.Spec.Mem).String()
 		}
+		if len(j.Spec.Labels) > 0 {
+			labels = labelList(j.Spec.Labels)
+		}
 		if j.Spec.Image != "" {
 			image = printable(j.Spec.Image)
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%g\t%s\t%s\t%s\n", j.ID, j.State, code, duration(j, time.Now()), float64(j.Spec.CPU)/1000, mem, image, commandLine(j.Spec.Command))
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%g\t%s\t%s\t%s\t%s\n", j.ID, j.State, code, duration(j, time.Now()), float64(j.Spec.CPU)/1000, mem, labels, image, commandLine(j.Spec.Command))
 	}
 	return w.Flush()
+}
+
+// labelList is labels on one line, by name.
+func labelList(labels map[string]string) string {
+	var list []string
+	for _, name := range slices.Sorted(maps.Keys(labels)) {
+		list = append(list, printable(name+"="+labels[name]))
+	}
+	return strings.Join(list, ",")
 }
 
 // duration is how long a job has run, or ran.

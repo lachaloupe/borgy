@@ -94,6 +94,10 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 								s.Mem = p.Value.(Size)
 							}
 
+							if p := cmd.Args[6]; p.Value != nil {
+								s.Label = p.Value.([]string)
+							}
+
 							if err := (RunJobRun)(ctx, s); err != nil {
 								return ctx, err
 							}
@@ -146,6 +150,12 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 								},
 								Help: "Memory it needs, such as 512M or 4G: it waits for it, and with an image can't use more.",
 							},
+							{
+								Name:    "label",
+								Type:    "[]string",
+								Aliases: []string{"l"},
+								Help:    "Labels that say what it is for, NAME=VALUE, such as agent=claude: borgy job list shows them, and finds jobs by them.",
+							},
 						},
 					},
 					{
@@ -177,6 +187,10 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 
 							if p := cmd.Args[5]; p.Value != nil {
 								s.Mem = p.Value.(Size)
+							}
+
+							if p := cmd.Args[6]; p.Value != nil {
+								s.Label = p.Value.([]string)
 							}
 
 							if err := (RunJobSubmit)(ctx, s); err != nil {
@@ -231,6 +245,12 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 								},
 								Help: "Memory it needs, such as 512M or 4G: it waits for it, and with an image can't use more.",
 							},
+							{
+								Name:    "label",
+								Type:    "[]string",
+								Aliases: []string{"l"},
+								Help:    "Labels that say what it is for, NAME=VALUE, such as agent=claude: borgy job list shows them, and finds jobs by them.",
+							},
 						},
 					},
 					{
@@ -242,6 +262,10 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 
 							if p := cmd.Args[0]; p.Value != nil {
 								s.All = p.Value.(bool)
+							}
+
+							if p := cmd.Args[1]; p.Value != nil {
+								s.Label = p.Value.([]string)
 							}
 
 							if err := (RunJobList)(ctx, s); err != nil {
@@ -258,6 +282,12 @@ func invokeCLI(ctx context.Context, args []string) ([]*cli.Command, error) {
 								Type:    "bool",
 								Aliases: []string{"a"},
 								Help:    "Show the jobs that ended too.",
+							},
+							{
+								Name:    "label",
+								Type:    "[]string",
+								Aliases: []string{"l"},
+								Help:    "Show only the jobs with these labels: NAME=VALUE, or NAME for any value.",
 							},
 						},
 					},

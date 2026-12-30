@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Local is the owner of the jobs, and their account, where there are no users.
@@ -27,6 +28,8 @@ type Spec struct {
 	CPU int64 `json:"cpu"`
 	// Mem is in bytes, or 0 if the job doesn't say.
 	Mem int64 `json:"mem,omitempty"`
+	// Labels say what the job is for, such as the agent and the session that submit it: they mean nothing to borgy, and prove nothing.
+	Labels map[string]string `json:"labels,omitempty"`
 }
 
 // Check says what is wrong with the spec, if anything.
@@ -64,7 +67,23 @@ func (s *Spec) Check() error {
 			return fmt.Errorf("the variable %s has several lines, which a job with an image can't have", name)
 		}
 	}
+	for name, value := range s.Labels {
+		if name == "" || strings.ContainsAny(name, "=, ") || strings.ContainsFunc(name+value, unicode.IsControl) {
+			return fmt.Errorf("%q isn't a label", name+"="+value)
+		}
+	}
 	return nil
+}
+
+// Has says if the job has all of the labels, each NAME=VALUE, or NAME for any value.
+func (s *Spec) Has(labels []string) bool {
+	for _, label := range labels {
+		name, want, exact := strings.Cut(label, "=")
+		if value, ok := s.Labels[name]; !ok || exact && value != want {
+			return false
+		}
+	}
+	return true
 }
 
 // State is where a job is at.

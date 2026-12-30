@@ -41,7 +41,7 @@ func (l *Leader) handler() http.Handler {
 		if err := query(r, "all", &all, strconv.ParseBool); err != nil {
 			return nil, err
 		}
-		return l.list(r.Context(), all)
+		return l.list(r.Context(), all, r.URL.Query()["label"])
 	})
 	handle("POST /v1/jobs/{id}/stop", func(r *http.Request) (any, error) { return l.stop(r.Context(), r.PathValue("id")) })
 	handle("GET /v1/jobs/{id}", func(r *http.Request) (any, error) {

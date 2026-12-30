@@ -36,6 +36,12 @@ has "$id stopped" 'stop it again' borgy job stop "$id"
 has begin 'the logs of a job that ended, by the start of its ID' borgy job logs "$(echo "$id" | cut -c1-6)"
 refused 'no such job' 'the logs of no job' borgy job logs nonsense
 
+id=$(borgy job submit -l agent=it -l session=7 true)
+borgy job submit -l agent=other true >/dev/null
+has "agent=it,session=7 - true" 'labels' sh -c "borgy job list --all -l agent=it | tr -s ' '"
+ok 'only the jobs that have them' [ "$(borgy job list --all -l agent=it -l session | sed 1d | cut -d' ' -f1)" = "$id" ]
+refused 'NAME=VALUE' 'a label that is not one' borgy job run -l agent true
+
 # Jobs that take all of the CPUs run one at a time, and one that waits can be stopped.
 all=$(nproc)
 first=$(borgy job submit --cpu "$all" sleep 60)

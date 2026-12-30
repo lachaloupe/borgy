@@ -60,7 +60,7 @@ func TestErrors(t *testing.T) {
 	}
 	failure := errors.New("failure")
 	c := NewClient(func(context.Context) (net.Conn, error) { return nil, failure })
-	if _, err := c.List(t.Context(), false); err != failure {
+	if _, err := c.List(t.Context(), false, nil); err != failure {
 		t.Errorf("got %v", err)
 	}
 	for _, id := range []string{"", "..", "a/b", "a?b"} {

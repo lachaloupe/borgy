@@ -1,7 +1,7 @@
 // Package api is how the parts of borgy talk: in HTTP, with JSON, over any connection.
 //
 //	POST /v1/jobs             a job.Spec, for a job.Job
-//	GET  /v1/jobs             ?all=true, for some job.Job
+//	GET  /v1/jobs             ?all=true&label=NAME=VALUE, for some job.Job
 //	POST /v1/jobs/{id}/stop   for the job.Job, once it ended
 //	GET  /v1/jobs/{id}        for the job.Job
 //	GET  /v1/jobs/{id}/logs   ?follow=true&stdout=0&stderr=0, for some Output, one per line
@@ -65,9 +65,10 @@ func (c *Client) Submit(ctx context.Context, spec job.Spec) (j job.Job, err erro
 	return j, c.Call(ctx, "POST", "/v1/jobs", spec, &j)
 }
 
-// List returns the jobs that haven't ended, or all of them, the oldest first.
-func (c *Client) List(ctx context.Context, all bool) (jobs []job.Job, err error) {
-	return jobs, c.Call(ctx, "GET", "/v1/jobs?all="+strconv.FormatBool(all), nil, &jobs)
+// List returns the jobs that haven't ended, or all of them, that have the labels (see job.Spec's Has), the oldest first.
+func (c *Client) List(ctx context.Context, all bool, labels []string) (jobs []job.Job, err error) {
+	q := url.Values{"all": {strconv.FormatBool(all)}, "label": labels}
+	return jobs, c.Call(ctx, "GET", "/v1/jobs?"+q.Encode(), nil, &jobs)
 }
 
 // Get returns a job.
